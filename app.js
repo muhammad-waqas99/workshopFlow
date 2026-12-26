@@ -236,3 +236,19 @@ actions.receive=()=>edit('Receive stock',date()+pick('supplier','Supplier','supp
  s.cost=round((current*s.cost+v.qty*v.cost)/(current+v.qty))
  s.qty=round(s.qty+v.qty);d.purchases.unshift({...v,id:next(d.purchases)})
 })
+pages.Team=['contact',()=>list('Employees',btn('Add employee','employee','plus'),['Employee','Role','Monthly salary',''],data.staff.filter(s=>match(s.name,s.role)).map(s=>[esc(s.name),esc(s.role),money(s.salary),btn('Edit','employee:'+s.id)]))]
+actions.employee=id=>record('staff',id,'Employee details',x=>field('role','Role',x.role)+num('salary','Monthly salary',x.salary))
+pages.Payroll=['wallet',()=>list('Monthly payroll',btn('Record salary','salary','plus'),['Month','Employee','Base','Bonus / OT','Deduction','Advance','Net','Status'],data.payroll.filter(p=>match(p.month,name('staff',p.staff))).map(p=>[p.month,name('staff',p.staff),money(p.salary),money(p.bonus),money(p.deduction),money(p.advance),money(net(p)),p.paid?'Paid':btn('Mark paid','salaryPaid:'+p.id)]))+
+ '<section class="card list">'+head('Staff advances',btn('Give advance','advance','plus'))+table(['Date','Employee','Amount'],data.advances.map(a=>[fmt(a.date),name('staff',a.staff),money(a.amount)]))+'</section>']
+actions.advance=()=>edit('New advance',pick('staff','Employee','staff')+date()+num('amount','Advance paid'),(d,v)=>{
+ check(v.staff&&v.amount>0,'Select employee and enter amount.');d.advances.unshift(v)
+})
+actions.salary=()=>edit('Monthly salary',pick('staff','Employee','staff')+field('month','Payroll month',day().slice(0,7),'month')+num('bonus','Bonus / overtime')+num('deduction','Other deductions')+num('advance','Advance recovery'),(d,v)=>{
+ check(v.staff&&!d.payroll.some(p=>p.month===v.month&&p.staff===v.staff),'Choose an employee without a run this month.')
+ v.salary=find('staff',v.staff).salary
+ check(net(v)>=0&&v.advance<=sum(d.advances.filter(a=>a.staff===v.staff),a=>a.amount)-sum(d.payroll.filter(a=>a.staff===v.staff),a=>a.advance),'Check net pay and outstanding advances.')
+ d.payroll.unshift({...v,id:next(d.payroll)})
+})
+actions.salaryPaid=id=>edit('Confirm payment',date('paid','Payment date'),(d,v)=>Object.assign(d.payroll.find(p=>p.id===+id),v))
+pages.Expenses=['receipt',()=>list('Workshop expenses',btn('Record expense','expense','plus'),['Date','Category','Notes','Amount'],data.expenses.filter(x=>match(x.name,x.notes)).map(x=>[fmt(x.date),esc(x.name),esc(x.notes),money(x.amount)]))]
+actions.expense=()=>edit('Record expense',date()+field('name','Category')+field('notes','Notes','','text','optional')+num('amount','Amount'),(d,v)=>{check(v.amount>0&&v.name,'Enter category and amount.');d.expenses.unshift({...v,id:next(d.expenses)})})
