@@ -67,7 +67,7 @@ function plot(vals,i,mini=false){
 }
 function dashboard(){
  const all=active(data),dates=Array.from({length:period},(_,j)=>day(j-period+1)),rows=all.filter(o=>dates.includes(o.date))
- const daily=dates.map(date=>all.filter(o=>o.date===date)),payments=all.flatMap(o=>o.payments)
+ const daily=dates.map(date=>all.filter(o=>o.date===date)),payments=all.flatMap(o=>o.payments).concat(data.customers.flatMap(c=>c.recoveries||[]))
  const billed=daily.map(g=>sum(g,total)),received=dates.map(date=>sum(payments.filter(p=>p.date===date),p=>p.amount))
  const mix=Object.entries(Object.groupBy(rows.flatMap(o=>o.lines),l=>l.name)).sort((a,b)=>b[1].length-a[1].length)
  const slices=mix.slice(0,5);if(mix.length>5)slices.push(['Other',mix.slice(5).flatMap(m=>m[1])])
@@ -252,3 +252,30 @@ actions.salary=()=>edit('Monthly salary',pick('staff','Employee','staff')+field(
 actions.salaryPaid=id=>edit('Confirm payment',date('paid','Payment date'),(d,v)=>Object.assign(d.payroll.find(p=>p.id===+id),v))
 pages.Expenses=['receipt',()=>list('Workshop expenses',btn('Record expense','expense','plus'),['Date','Category','Notes','Amount'],data.expenses.filter(x=>match(x.name,x.notes)).map(x=>[fmt(x.date),esc(x.name),esc(x.notes),money(x.amount)]))]
 actions.expense=()=>edit('Record expense',date()+field('name','Category')+field('notes','Notes','','text','optional')+num('amount','Amount'),(d,v)=>{check(v.amount>0&&v.name,'Enter category and amount.');d.expenses.unshift({...v,id:next(d.expenses)})})
+let reportType='Sales',from,to
+function report(){
+ const inside=d=>d>=(from||day(1-period))&&d<=(to||day())
+ const orders=active(data)
+ const reports={
+ Sales:[['Date','Order','Customer','Items','Net','Paid','Outstanding'],orders.filter(o=>inside(o.date)).map(o=>[o.date,o.id,customer(o),items(o),total(o),paid(o),due(o)]),4],
+ Collections:[['Date','Customer','Method','Amount'],[...orders.flatMap(o=>o.payments.map(p=>[p.date,customer(o),p.method,p.amount])),...data.customers.flatMap(c=>(c.recoveries||[]).map(r=>[r.date,esc(c.name),'Cash',r.amount]))].filter(r=>inside(r[0])),3],
+ Expenses:[['Date','Category','Amount'],data.expenses.filter(e=>inside(e.date)).map(e=>[e.date,esc(e.name),e.amount]),2],
+ Salaries:[['Paid on','Month','Employee','Net'],data.payroll.filter(p=>p.paid&&inside(p.paid)).map(p=>[p.paid,p.month,name('staff',p.staff),net(p)]),3],
+ Purchases:[['Date','Item','Qty','Cost'],data.purchases.filter(p=>inside(p.date)).map(p=>[p.date,name('stock',p.item),p.qty,round(p.qty*p.cost)]),3]
+ }
+ return reports
+}
+pages.Reports=['chart-no-axes-combined',()=>{
+ const reports=report(),[cols,rows,index]=reports[reportType]
+ return `<section class="card list"><div class="row"><div class="tools">${options('reportType','Report',Object.keys(reports),reportType)}${date('from','From',from||day(1-period))}${date('to','To',to||day())}</div><div class="tools">${btn('CSV','download','download')}${btn('Print / PDF','print','printer')}</div></div>${head(reportType+' · '+money(sum(rows,r=>r[index])))}${table(cols,rows)}</section>`
+}]
+document.addEventListener('change',e=>{
+ if(page!=='Reports'||!e.target.closest('#view'))return
+ reportType=$('[name=reportType]').value;from=$('[name=from]').value;to=$('[name=to]').value;render()
+})
+actions.download=()=>{
+ const csv=Array.from($('#view table').rows).filter(r=>!r.querySelector('.blank')).map(r=>Array.from(r.cells).map(c=>'"'+c.textContent.replace(/^([=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\r\n')
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));a.download=reportType+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500)
+}
+
