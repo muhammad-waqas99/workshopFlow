@@ -25,5 +25,60 @@ function auth(register=false){
  $('#sample').onclick=()=>enter('demo',{})
 }
 async function logout(){await api('logout',{});auth()}
-function render(){root.innerHTML=logo+'<h1>'+esc(data.name)+'</h1><button>Sign out</button>'; $('button').onclick=logout;icons()}
 api('session').then(()=>data?render():auth()).catch(e=>toast(e.message))
+import {sum,round,active,paid,due} from './model.js'
+let period=30,search='',filter='',busy=false
+const money=n=>'Rs '+n.toLocaleString('en-US',{maximumFractionDigits:2})
+const fmt=date=>date?new Date(date+'T12:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}):'—'
+const btn=(label,a,i='',cls='')=>`<button type="button" class="${cls}" data-action="${a}">${i?icon(i,16):''}${label}</button>`
+const find=(k,id)=>data[k].find(x=>x.id===+id)
+const name=(k,id)=>esc(find(k,id)?.name||'Walk-in')
+const customer=o=>name('customers',o.customer)
+const items=o=>o.lines.map(l=>esc(l.name)).join(', ')
+const badge=s=>`<span class="badge b${statuses.indexOf(s)}">${esc(s)}</span>`
+const head=(title,action='')=>`<div class="row"><h2>${title}</h2>${action}</div>`
+const table=(cols,rows)=>`<div class="scroll"><table><thead><tr>${cols.map(c=>'<th>'+c+'</th>').join('')}</tr></thead><tbody>${rows.map(r=>'<tr>'+r.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')||`<tr><td class="blank" colspan="${cols.length}">No records to show</td></tr>`}</tbody></table></div>`
+const ordersTable=rows=>table(['Order','Customer','Items','Due date','Amount','Status',''],rows.map(o=>[btn('#'+o.id,'order:'+o.id,'','link'),customer(o),items(o),fmt(o.due),money(total(o)),badge(o.status),btn('','order:'+o.id,'chevron-right','plain')]))
+const pages={Dashboard:['layout-dashboard',dashboard]}
+const actions={logout,menu:()=>document.body.classList.toggle('open'),page:p=>{page=p;search=filter='';document.body.classList.remove('open');render();window.scrollTo(0,0)},close:()=>modal.close()}
+document.addEventListener('click',e=>{
+ const el=e.target.closest('[data-action]')
+ if(!el||busy)return
+ const [key,...args]=el.dataset.action.split(':')
+ actions[key]?.(...args)
+})
+function render(){
+ const entries=Object.entries(pages)
+ root.innerHTML=`<aside>${logo}<div class="workspace">${icon('store',19)}<div><strong>${esc(data.name)}</strong><small>Main branch</small></div></div>
+ <nav>${entries.map(([k,[i]],j)=>(['WORKSPACE','','','','MANAGEMENT','','','','BUSINESS'][j]?`<small>${j===0?'Workspace':j===4?'Management':'Business'}</small>`:'')+btn(k,'page:'+k,i,k===page?'selected':'')).join('')}</nav>
+ <div class="account"><span class="avatar">OW</span><div><strong>Owner</strong><small>${esc(email)}</small></div>${btn('','logout','log-out','plain')}</div></aside>
+ <main><header>${btn('','menu','menu','mobile plain')}<div class="crumb">${icon('panels-top-left')} Workspace ${icon('chevron-right',14)} <b>${page}</b></div><div class="spacer"></div>${btn('Search','lookup','search','plain')}${btn('','alerts','bell','plain')}<span class="avatar">OW</span></header>
+ <article><div class="row title"><div><h1>${page}</h1><p>${page==='Dashboard'?'Here’s what’s happening at your workshop today.':esc(data.name)+' · Main branch'}</p></div><div class="tools">${page==='Dashboard'?`<select id="period">${[7,30,90].map(n=>`<option value="${n}" ${n===period?'selected':''}>Last ${n} days</option>`).join('')}</select>`:''}${btn('New order','newOrder','plus','primary')}</div></div>
+ <div id="view">${pages[page][1]()}</div></article></main>`
+ icons()
+ if($('#period'))$('#period').onchange=e=>{period=+e.target.value;render()}
+}
+const colors=['#09855e','#4e8cfc','#e9a535','#9370ed','#9cb0ae','#ee8672']
+function plot(vals,i,mini=false){
+ const width=mini?92:600,H=mini?36:190,max=Math.max(...vals,1)
+ const points=vals.map((v,j)=>[j*width/(vals.length-1),H-v/max*(H-5)])
+ const path=points.map(([x,y],j)=>j?'L'+x+','+y:'M0,'+y).join(' ')
+ return `<svg class="${mini?'mini':'plot'}" viewBox="0 0 ${width} ${H+2}" preserveAspectRatio="none"><defs><linearGradient id="g${i}" x2="0" y2="1"><stop stop-color="${colors[i]}" stop-opacity=".21"/><stop offset="1" stop-color="${colors[i]}" stop-opacity="0"/></linearGradient></defs><path d="${path} V${H} H0 Z" fill="url(#g${i})"/><path d="${path}" stroke="${colors[i]}" fill="none" stroke-linejoin="round" stroke-width="2"/>${mini?'':points.map(([x,y],j)=>`<circle cx="${x}" cy="${y}" r="5" fill="transparent"><title>${fmt(day(j-period+1))} · ${money(vals[j])}</title></circle>`).join('')}</svg>`
+}
+function dashboard(){
+ const all=active(data),dates=Array.from({length:period},(_,j)=>day(j-period+1)),rows=all.filter(o=>dates.includes(o.date))
+ const daily=dates.map(date=>all.filter(o=>o.date===date)),payments=all.flatMap(o=>o.payments)
+ const billed=daily.map(g=>sum(g,total)),received=dates.map(date=>sum(payments.filter(p=>p.date===date),p=>p.amount))
+ const mix=Object.entries(Object.groupBy(rows.flatMap(o=>o.lines),l=>l.name)).sort((a,b)=>b[1].length-a[1].length)
+ const slices=mix.slice(0,5);if(mix.length>5)slices.push(['Other',mix.slice(5).flatMap(m=>m[1])])
+ const count=rows.flatMap(o=>o.lines).length
+ let pos=0
+ const gradient=slices.map(([,lines],i)=>{const start=pos;pos+=100*lines.length/count;return colors[i]+' '+start+'% '+pos+'%'}).join(',')
+ const max=Math.max(...billed,1)
+ return `<div class="stats">${[['Net sales','wallet',money(sum(rows,total)),billed,'Reports'],['Collections','banknote',money(sum(received,x=>x)),received,'Reports'],['Outstanding','clock-3',money(sum(rows,due)),daily.map(g=>sum(g,due)),'Orders'],['Total orders','package',rows.length,daily.map(g=>g.length),'Orders']].map(([t,i,v,a,p],j)=>`<button class="card metric" data-action="page:${p}"><span><i style="color:${colors[j]};background:${colors[j]}14">${icon(i,17)}</i>${t}</span><b>${v}</b><div><small>${period} days</small>${plot(a.slice(-14),j,true).replaceAll('g'+j,'m'+j)}</div></button>`).join('')}</div>
+ <div class="charts"><section class="card">${head('Sales overview',btn('View report','page:Reports','arrow-up-right','link'))}
+ <p>Net sales · PKR</p><div class="chart">${[1,.75,.5,.25,0].map(x=>`<small style="top:${100-x*100}%">${Math.round(x*max).toLocaleString()}</small>`).join('')}${plot(billed,0)}</div><div class="axis">${dates.filter((_,i)=>i%Math.ceil(period/6)===0).map(d=>'<small>'+fmt(d).slice(0,-5)+'</small>').join('')}</div></section>
+ <section class="card">${head('Order mix')}<div class="ring" style="background:${count?'conic-gradient('+gradient+')':'#e5e9e8'}"><div><b>${count}</b><small>Line items</small></div></div>
+ ${slices.map(([n,l],j)=>`<div class="legend"><i style="background:${colors[j]}"></i>${esc(n)} <strong>${Math.round(100*l.length/count)}%</strong></div>`).join('')||'<p>No orders yet</p>'}</section></div>
+ <section class="card list">${head('Recent orders',btn('View all','page:Orders','arrow-right','link'))}${ordersTable(rows.slice(0,6))}</section>`
+}
