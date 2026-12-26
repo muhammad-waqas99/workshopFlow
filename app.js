@@ -82,3 +82,72 @@ function dashboard(){
  ${slices.map(([n,l],j)=>`<div class="legend"><i style="background:${colors[j]}"></i>${esc(n)} <strong>${Math.round(100*l.length/count)}%</strong></div>`).join('')||'<p>No orders yet</p>'}</section></div>
  <section class="card list">${head('Recent orders',btn('View all','page:Orders','arrow-right','link'))}${ordersTable(rows.slice(0,6))}</section>`
 }
+function show(title,content){
+ modal.innerHTML=head(esc(title),btn('','close','x','plain'))+content+'<p id="error"></p>'
+ if(!modal.open)modal.showModal()
+ icons()
+}
+function fail(message){if(modal.open)$('#error').textContent=message;else toast(message)}
+async function save(fn,after){
+ if(busy)return
+ busy=true
+ try{
+ const copy=structuredClone(data)
+ fn(copy)
+ await api('save',{data:copy,rev})
+ modal.close();render();toast('Changes saved');after?.()
+ }catch(e){fail(e.message)}finally{busy=false}
+}
+function check(condition,msg){if(!condition)throw Error(msg)}
+const next=a=>Math.max(0,...a.map(x=>x.id))+1
+const field=(key,label,v='',type='text',extra='')=>`<label>${label}<input name="${key}" value="${esc(v)}" type="${type}" ${type==='number'?'min="0" step=".01" max="999999999"':'maxlength="150"'} ${extra.includes('optional')?'':'required'} ${extra}></label>`
+const num=(k,t,v=0)=>field(k,t,v,'number')
+const date=(k='date',t='Date',v=day())=>field(k,t,v,'date')
+const options=(k,label,arr,v)=>`<label>${label}<select name="${k}">${arr.map(x=>{let [id,n]=Array.isArray(x)?x:[x,x];return `<option value="${esc(id)}" ${String(id)===String(v)?'selected':''}>${esc(n)}</option>`}).join('')}</select></label>`
+const pick=(k,t,collection,v,placeholder)=>options(k,t,[...(placeholder?[[0,placeholder]]:[]),...data[collection].map(x=>[x.id,x.name])],v)
+function values(form){const obj=Object.fromEntries(new FormData(form));for(const el of form.elements)if(el.name)obj[el.name]=el.type==='number'?+el.value:el.value.trim();return obj}
+function edit(title,fields,fn,after,label='Save'){
+ show(title,`<form>${fields}<button class="primary">${label}</button></form>`)
+ $('dialog form').onsubmit=e=>{e.preventDefault();const v=values(e.target);save(d=>fn(d,v),after)}
+}
+const match=(...values)=>values.join(' ').toLowerCase().includes(search.toLowerCase())
+function list(title,action,cols,rows){
+ return `<section class="card list">${head(title,action)}<div class="search"><input id="search" placeholder="Search records…" value="${esc(search)}"></div>${table(cols,rows)}</section>`
+}
+document.addEventListener('input',e=>{if(e.target.id==='search'){search=e.target.value;const pos=e.target.selectionStart;$('#view').innerHTML=pages[page][1]();icons();$('#search').focus();$('#search').setSelectionRange(pos,pos)}})
+const inventory=()=>list('Products & services',btn('Add item','item','plus'),['Name','Type','SKU','Selling price','Cost','Available',''],data.stock.filter(x=>match(x.name,x.type,x.sku)).map(s=>[esc(s.name),esc(s.type),esc(s.sku),money(s.rate)+' / '+esc(s.unit),money(s.cost),s.type==='Service'?'—':available(data,s)+' '+esc(s.unit),btn('Edit','item:'+s.id,'','link')]))
+const balance=c=>round(c.opening+sum(active(data).filter(o=>o.customer===c.id),due)-sum(c.recoveries||[],r=>r.amount))
+const customers=()=>list('Customer accounts',btn('Add customer','person','plus'),['Customer','Phone','Orders','Balance',''],data.customers.filter(c=>match(c.name,c.phone)).map(c=>[btn(esc(c.name),'account:'+c.id,'','link'),esc(c.phone),active(data).filter(o=>o.customer===c.id).length,money(balance(c)),btn('Edit','person:'+c.id,'','link')]))
+function record(k,id,title,fields,validate,after){
+ const x=find(k,id)||{}
+ edit(title,field('name','Name',x.name)+fields(x),(d,v)=>{
+ check(v.name,'Name is required.')
+ validate?.(d,v)
+ if(id)Object.assign(d[k].find(r=>r.id===+id),v)
+ else d[k].push({...v,id:next(d[k])})
+ },after)
+}
+Object.assign(actions,{
+ item:id=>record('stock',id,id?'Edit item':'Add item',x=>options('type','Type',['Product','Material','Service'],x.type)+field('sku','SKU / code',x.sku||'WF'+next(data.stock))+field('unit','Unit',x.unit||'piece')+num('rate','Selling rate',x.rate)+num('cost','Unit cost',x.cost)+num('qty','Received quantity including purchases',x.qty)+num('min','Low stock threshold',x.min),(d,v)=>{
+ check(!d.stock.some(r=>r.id!==+id&&r.sku?.toLowerCase()===v.sku.toLowerCase()),'Use a unique SKU.')
+ check(v.type==='Service'||available(d,{...v,id:+id})>=0,'Quantity is below existing usage.')
+ }),
+ person:(id,after)=>record('customers',id,id?'Edit customer':'New customer',x=>field('phone','Phone',x.phone,'tel','optional')+num('opening','Opening balance',x.opening),null,after),
+ account:id=>{
+ const c=find('customers',id)
+ show(c.name,`<p>${esc(c.phone)} · Opening ${money(c.opening)}</p>`+head('Balance '+money(balance(c)),btn('Receive payment','recover:'+id,'plus'))+ordersTable(active(data).filter(o=>o.customer===+id))+table(['Recovery date','Amount'],(c.recoveries||[]).map(r=>[fmt(r.date),money(r.amount)])))
+ },
+ recover:id=>edit('Receive payment',date()+num('amount','Amount'),(d,v)=>{
+ const c=d.customers.find(x=>x.id===+id)
+ check(v.amount>0&&v.amount<=balance(c),'Enter an amount within the outstanding balance.')
+ let amount=v.amount
+ const unpaid=active(d).filter(o=>o.customer===+id&&due(o)>0).reverse()
+ for(const o of unpaid){const part=Math.min(amount,due(o));if(part)o.payments.push({...v,amount:part,method:'Cash'});amount=round(amount-part)}
+ if(amount)(c.recoveries??=[]).push({...v,amount})
+ }),
+ lookup:()=>{show('Search workshop','<input id="lookup" placeholder="Order number, item or customer"><div id="results"></div>');$('#lookup').focus();$('#lookup').oninput=e=>{
+ const q=e.target.value.toLowerCase()
+ $('#results').innerHTML=[...data.customers.map(c=>[c.name,'account:'+c.id]),...data.stock.map(x=>[x.name,'item:'+x.id]),...data.orders.map(o=>['#'+o.id,'order:'+o.id])].filter(([n])=>n.toLowerCase().includes(q)).slice(0,10).map(([n,a])=>btn(esc(n),a)).join('')||'No matches'
+ }},
+ alerts:()=>show('Workshop alerts',head('Low stock')+table(['Item','Available'],data.stock.filter(s=>s.type!=='Service'&&available(data,s)<=s.min).map(s=>[esc(s.name),available(data,s)]))+head('Overdue orders')+ordersTable(active(data).filter(o=>o.due<day()&&o.status!=='Delivered')))
+})
