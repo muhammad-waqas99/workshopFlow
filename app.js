@@ -151,3 +151,67 @@ Object.assign(actions,{
  }},
  alerts:()=>show('Workshop alerts',head('Low stock')+table(['Item','Available'],data.stock.filter(s=>s.type!=='Service'&&available(data,s)<=s.min).map(s=>[esc(s.name),available(data,s)]))+head('Overdue orders')+ordersTable(active(data).filter(o=>o.due<day()&&o.status!=='Delivered')))
 })
+let cart
+const methods=['Cash','Bank transfer','Card','Other']
+function checkout(){
+ const c=cart
+ const quick=c.kind==='Sale',quote=c.kind==='Quotation'
+ show('New '+c.kind.toLowerCase(),`<form id="cart">
+ ${pick('customer','Customer','customers',c.customer,'Walk-in')}${btn('Quick add customer','quick','user-plus')}
+ ${pick('item','Product or service','stock',c.item,'Choose an item')}${num('qty','Quantity',c.qty??1)}${num('rate','Unit rate',c.rate)}
+ <label class="check"><input type="checkbox" name="external" ${c.external?'checked':''}> Customer material</label>
+ <div class="wide">${btn('Add line','line','plus')}${table(['Item','Qty','Price',''],c.lines.map((l,j)=>[esc(l.name)+(l.external?' (customer)':''),l.qty+' '+esc(l.unit),money(l.rate*l.qty),btn('','remove:'+j,'x','plain')]))}</div>
+ ${num('discount','Discount',c.discount)}${date('due',quote?'Valid until':quick?'Sale date':'Delivery date',c.due)}
+ ${quote?'':num('amount','Received',c.amount)+options('method','Payment method',methods,c.method)}
+ ${field('notes','Notes / instructions',c.notes,'text','optional')}
+ <div class="wide row"><b id="total"></b>${quote?'':btn('Pay in full','full')}</div>
+ <button class="primary">${quote?'Save quote':quick?'Complete sale':'Confirm order'}</button></form>`)
+ const f=$('#cart')
+ function update(){
+ Object.assign(c,values(f),{customer:+f.elements.customer.value,external:f.elements.external.checked})
+ $('#total').textContent='Total '+money(total(c))+(quote?'':' · Balance '+money(round(total(c)-c.amount)))
+ }
+ f.oninput=update;update()
+ f.elements.item.onchange=()=>{f.elements.rate.value=find('stock',c.item)?.rate||0;update()}
+ f.onsubmit=e=>{e.preventDefault();update();save(d=>{
+ check(c.lines.length&&total(c)>=0,'Add items and check the discount.')
+ const o={id:next(d.orders)+1000*(d.orders.length===0),customer:c.customer,date:day(),due:c.due,discount:c.discount,notes:c.notes,lines:c.lines,payments:[],status:quick?'Delivered':'Queued'}
+ if(quote){d.quotes.unshift({...o,id:next(d.quotes),status:'Pending'});return}
+ check(c.amount<=total(c),'Received exceeds total.')
+ check(quick&&c.amount===total(c)||find('customers',c.customer)?.phone,'Choose a customer with a phone number for pickup or credit.')
+ if(quick)o.date=c.due
+ if(c.amount)o.payments.push({date:o.date,method:c.method,amount:c.amount})
+ d.orders.unshift(o)
+ for(const s of d.stock)check(s.type==='Service'||available(d,s)>=0,'Insufficient stock for '+s.name)
+ if(c.quoteId)d.quotes.find(q=>q.id===c.quoteId).status='Converted'
+ },()=>{if(!quote)actions.order(data.orders[0].id)})}
+}
+Object.assign(actions,{
+ newOrder:(kind='Order')=>{cart={kind,lines:[],discount:0,amount:0,due:day(kind==='Quotation'?14:kind==='Order'?3:0)};checkout()},
+ quick:()=>actions.person(null,()=>{cart.customer=data.customers.at(-1).id;checkout()}),
+ full:()=>{$('#cart').elements.amount.value=Math.max(0,total(cart));$('#cart').oninput()},
+ line:()=>{
+ const s=find('stock',cart.item)
+ if(!s||cart.qty<=0||cart.rate<0)return fail('Choose an item and enter a valid quantity and price.')
+ cart.lines.push({name:s.name,unit:s.unit,item:s.id,qty:cart.qty,cost:cart.external?0:s.cost,type:s.type,rate:cart.external?0:cart.rate,external:cart.external})
+ cart.qty=1;cart.external=false;checkout()
+ },
+ remove:j=>{cart.lines.splice(+j,1);checkout()},
+ convert:id=>{cart={...structuredClone(find('quotes',id)),kind:'Order',quoteId:+id,due:day(3),amount:0};checkout()},
+ order:id=>{
+ const o=find('orders',id)
+ show('Order #'+o.id,`<p>${customer(o)} · ${fmt(o.date)} · ${badge(o.status)}</p><p>${esc(o.notes)}</p>`+table(['Item','Qty','Rate','Total'],o.lines.map(l=>[esc(l.name),l.qty+' '+esc(l.unit),money(l.rate),money(l.qty*l.rate)]))+head('Total '+money(total(o)))+`<p>Discount ${money(o.discount)} · Paid ${money(paid(o))} · Due ${money(due(o))}</p>`+table(['Payment date','Method','Amount'],o.payments.map(p=>[fmt(p.date),esc(p.method),money(p.amount)]))+`<div class="tools">${btn('Print receipt','print','printer')}${!['Cancelled','Delivered'].includes(o.status)?btn('Update job','job:'+id,'pencil'):''}${due(o)>0&&o.status!=='Cancelled'?btn('Receive payment','pay:'+id,'plus','primary'):''}</div>`)
+ },
+ print:()=>window.print(),
+ pay:id=>edit('Payment #'+id,date()+num('amount','Received',due(find('orders',id)))+options('method','Payment method',methods),(d,v)=>{
+ const o=d.orders.find(x=>x.id===+id)
+ check(v.amount>0&&v.amount<=due(o),'Check the amount due.')
+ o.payments.push(v)
+ },()=>actions.order(id))
+})
+Object.assign(pages,{
+ 'Counter sale':['shopping-cart',()=>head('Register',btn('Start sale','newOrder:Sale','plus','primary'))+'<br><section class="card list">'+head('Today’s completed sales')+ordersTable(data.orders.filter(o=>o.date===day()&&o.status==='Delivered'))+'</section>'],
+ Orders:['clipboard-list',()=>list('Orders',btn('New order','newOrder','plus'),['Order','Customer','Items','Due','Balance','Status'],data.orders.filter(o=>match(o.id,customer(o),items(o),o.status)).map(o=>[btn('#'+o.id,'order:'+o.id,'','link'),customer(o),items(o),fmt(o.due),money(due(o)),badge(o.status)]))],
+ Quotations:['file-text',()=>list('Quotations',btn('New quotation','newOrder:Quotation','plus'),['Customer','Items','Total','Valid until','Status',''],data.quotes.filter(o=>match(customer(o),items(o))).map(o=>[customer(o),items(o),money(total(o)),fmt(o.due),o.status,o.status==='Pending'&&o.due>=day()?btn('Convert to order','convert:'+o.id):'—']))],
+ Customers:['users',customers],Catalog:['boxes',inventory]
+})
