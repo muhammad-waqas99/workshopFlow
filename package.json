@@ -1,0 +1,1 @@
+{"name":"workshopflow","private":true,"type":"module","scripts":{"start":"node server.js","test":"node --test"},"dependencies":{"@fontsource-variable/inter":"^6.0.0","lucide":"^1.96.0","playwright-core":"^1.66.1"}}

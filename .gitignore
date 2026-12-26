@@ -1,0 +1,9 @@
+node_modules/
+.npm/
+*.db*
+tmp/
+output/
+make-spec.mjs
+.env*
+uploads/
+
