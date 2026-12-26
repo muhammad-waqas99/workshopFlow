@@ -215,3 +215,24 @@ Object.assign(pages,{
  Quotations:['file-text',()=>list('Quotations',btn('New quotation','newOrder:Quotation','plus'),['Customer','Items','Total','Valid until','Status',''],data.quotes.filter(o=>match(customer(o),items(o))).map(o=>[customer(o),items(o),money(total(o)),fmt(o.due),o.status,o.status==='Pending'&&o.due>=day()?btn('Convert to order','convert:'+o.id):'—']))],
  Customers:['users',customers],Catalog:['boxes',inventory]
 })
+pages.Production=['factory',()=>'<div class="board">'+statuses.slice(0,4).map(s=>{
+ const jobs=data.orders.filter(o=>o.status===s)
+ return `<div>${head(badge(s),jobs.length)}${jobs.map(o=>`<button class="card job" data-action="job:${o.id}"><small>#${o.id} · ${fmt(o.due)}</small><b>${customer(o)}</b>${items(o)}<small>${o.staff?name('staff',o.staff):'Unassigned'} · ${esc(o.machine||'No machine')}</small></button>`).join('')}</div>`
+}).join('')+'</div>']
+actions.job=id=>{
+ const o=find('orders',id)
+ edit('Job #'+id,`<p class="wide">${customer(o)} · ${items(o)}</p>`+options('status','Production stage',statuses,o.status)+pick('staff','Operator','staff',o.staff,'Unassigned')+date('due','Due date',o.due)+field('machine','Machine',o.machine,'text','optional')+num('minutes','Actual minutes',o.minutes)+field('notes','Instructions',o.notes,'text','optional')+btn('View order','order:'+id),(d,v)=>{
+ check(v.status!=='Cancelled'||!paid(o),'A paid order cannot be cancelled here.')
+ Object.assign(d.orders.find(x=>x.id===+id),v,{staff:+v.staff})
+ })
+}
+pages.Inventory=['warehouse',()=>list('Stock on hand',btn('Receive stock','receive','plus'),['Item','Received','Sold / committed','Available','Status'],data.stock.filter(s=>s.type!=='Service'&&match(s.name,s.sku)).map(s=>[esc(s.name),s.qty,round(s.qty-available(data,s)),available(data,s)+' '+esc(s.unit),available(data,s)<=s.min?'Low stock':'In stock']))+
+ '<section class="card list">'+head('Purchase history',btn('Add supplier','supplier','plus'))+table(['Date','Supplier','Item','Qty','Total'],data.purchases.map(p=>[fmt(p.date),name('suppliers',p.supplier),name('stock',p.item),p.qty,money(p.cost*p.qty)]))+'</section>']
+actions.supplier=()=>record('suppliers',null,'Add supplier',()=>field('phone','Phone','','tel','optional'))
+actions.receive=()=>edit('Receive stock',date()+pick('supplier','Supplier','suppliers',0,'Unspecified')+options('item','Item',data.stock.filter(s=>s.type!=='Service').map(s=>[s.id,s.name]))+num('qty','Quantity',1)+num('cost','Unit purchase cost'),(d,v)=>{
+ const s=d.stock.find(s=>s.id===+v.item)
+ check(s&&v.qty>0,'Select a stock item and enter a positive quantity.')
+ const current=available(d,s)
+ s.cost=round((current*s.cost+v.qty*v.cost)/(current+v.qty))
+ s.qty=round(s.qty+v.qty);d.purchases.unshift({...v,id:next(d.purchases)})
+})
