@@ -56,7 +56,7 @@ function render(){
  <article><div class="row title"><div><h1>${page}</h1><p>${page==='Dashboard'?'Here’s what’s happening at your workshop today.':esc(data.name)+' · Main branch'}</p></div><div class="tools">${page==='Dashboard'?`<select id="period">${[7,30,90].map(n=>`<option value="${n}" ${n===period?'selected':''}>Last ${n} days</option>`).join('')}</select>`:''}${btn('New order','newOrder','plus','primary')}</div></div>
  <div id="view">${pages[page][1]()}</div></article></main>`
  icons()
- if($('#period'))$('#period').onchange=e=>{period=+e.target.value;render()}
+ if($('#period'))$('#period').onchange=e=>{from=to=null;period=+e.target.value;render()}
 }
 const colors=['#09855e','#4e8cfc','#e9a535','#9370ed','#9cb0ae','#ee8672']
 function plot(vals,i,mini=false){
@@ -172,7 +172,7 @@ function checkout(){
  $('#total').textContent='Total '+money(total(c))+(quote?'':' · Balance '+money(round(total(c)-c.amount)))
  }
  f.oninput=update;update()
- f.elements.item.onchange=()=>{f.elements.rate.value=find('stock',c.item)?.rate||0;update()}
+ f.querySelector('[name=item]').onchange=()=>{f.elements.rate.value=find('stock',f.querySelector('[name=item]').value)?.rate||0;update()}
  f.onsubmit=e=>{e.preventDefault();update();save(d=>{
  check(c.lines.length&&total(c)>=0,'Add items and check the discount.')
  const o={id:next(d.orders)+1000*(d.orders.length===0),customer:c.customer,date:day(),due:c.due,discount:c.discount,notes:c.notes,lines:c.lines,payments:[],status:quick?'Delivered':'Queued'}
@@ -278,4 +278,5 @@ actions.download=()=>{
  const a=document.createElement('a')
  a.href=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));a.download=reportType+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500)
 }
+
 
