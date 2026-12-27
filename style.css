@@ -666,3 +666,432 @@ dialog .scroll {
 .job b {
   font-size: 15px;
 }
+[hidden] {
+  display: none !important;
+}
+body {
+  --green: #254ee5;
+  --line: #e0e4eb;
+  --muted: #637084;
+  background: #f4f6fa;
+  color: #172031;
+  font-variant-numeric: tabular-nums;
+}
+input,
+select,
+textarea,
+button {
+  border-color: #dce1eb;
+  border-radius: 9px;
+}
+input:focus,
+select:focus,
+button:focus-visible {
+  outline: 3px solid #c6d6ff;
+  outline-offset: 1px;
+}
+button:hover {
+  background: #f2f5ff;
+}
+button.primary:hover {
+  background: #193bc3;
+}
+.login {
+  background:
+    radial-gradient(ellipse at 70% 120%, #3647ba, transparent 58%), #111623;
+}
+.brand svg,
+.brand b {
+  color: #254ee5;
+}
+aside {
+  background: #141925;
+}
+aside .brand svg {
+  color: #ff8555;
+}
+aside .brand b {
+  color: white;
+}
+nav button {
+  color: #c5cbd7;
+}
+nav button.selected {
+  background: #30394e;
+  color: white;
+}
+nav button.selected svg {
+  color: #ffa06e;
+}
+nav small,
+.account small,
+.workspace small {
+  color: #a3acc1;
+}
+nav small {
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 470;
+}
+.avatar {
+  background: #e6ebff;
+  color: #3052c8;
+}
+header {
+  color: #5b677c;
+}
+.crumb b {
+  color: #192339;
+}
+.workspace {
+  margin-bottom: 0;
+}
+#toast:not(:empty) {
+  position: fixed;
+  inset: auto 18px 18px auto;
+  margin: 0;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  background: #192336;
+  color: white;
+  border: 0;
+  transform: none;
+  text-align: left;
+  max-width: min(390px, 94vw);
+  line-height: 1.55;
+  padding: 13px 16px;
+  font-size: 14px;
+  box-shadow: 0 8px 30px #13203e25;
+}
+#toast button {
+  padding: 2px;
+  color: white;
+  background: none;
+  border: 0;
+}
+#toast > svg {
+  color: #78e6be;
+}
+#toast.issue > svg {
+  color: #ffa687;
+}
+#toast span {
+  flex: 1;
+}
+dialog::backdrop {
+  background: #0f1a335e;
+}
+dialog {
+  padding: 24px;
+  max-height: 92dvh;
+  overscroll-behavior: contain;
+}
+dialog #error:not(:empty) {
+  background: #fff1ec;
+  color: #983906;
+  padding: 12px;
+  border-radius: 8px;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+}
+dialog:has(.statement) {
+  width: min(850px, 96vw);
+}
+dialog:has(.picker) {
+  width: min(1000px, 96vw);
+}
+dialog > .row h2 {
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+.intro {
+  margin: -10px 0 18px;
+}
+.picker,
+.basket {
+  min-width: 0;
+}
+.picker {
+  padding: 3px 20px 5px 0;
+  border-right: 1px solid var(--line);
+}
+#cart:has(.picker) {
+  grid-template-columns: 1fr 1.1fr;
+  gap: 22px;
+}
+.buyer {
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 18px;
+  position: relative;
+}
+.tabs {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 10px;
+  padding: 4px;
+  background: #ebeff6;
+  gap: 3px;
+  margin: 10px 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.tabs button {
+  border: none;
+  padding: 8px 12px;
+  font-size: 13px;
+  color: #555f74;
+  background: none;
+}
+.tabs button.on {
+  background: white;
+  color: #182643;
+  box-shadow: 0 1px 5px #0f1b3217;
+}
+.combo {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+#matches {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% - 15px);
+  background: white;
+  box-shadow: 0 8px 25px #09133320;
+  width: 100%;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  padding: 5px;
+  max-height: 210px;
+  overflow: auto;
+}
+#matches button {
+  width: 100%;
+  justify-content: space-between;
+  border: none;
+}
+#productSearch {
+  margin: 10px 0 4px;
+}
+#products {
+  max-height: 40dvh;
+  overflow: auto;
+  padding: 0 4px 5px;
+}
+#products h3,
+.statement h3 {
+  font-size: 14px;
+  margin: 16px 0 9px;
+}
+.tiles,
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.tiles button {
+  justify-content: start;
+  text-align: left;
+  white-space: normal;
+  padding: 11px 9px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.tiles svg {
+  color: var(--green);
+}
+.tiles small,
+td small {
+  display: block;
+  font-size: 12px;
+  font-weight: 430;
+}
+.basket {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.basket #bill {
+  font-size: 21px;
+  color: #234ad6;
+}
+#lines {
+  overflow: auto;
+  max-height: 48dvh;
+}
+.lineEditor {
+  background: #f4f6fb;
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 9px;
+}
+.lineEditor .fields {
+  margin: 13px 0 8px;
+}
+.lineEditor label,
+.basket label {
+  font-size: 12px;
+}
+.lineEditor .plain {
+  color: #a04429;
+  font-size: 12px;
+}
+.lineSum {
+  text-align: right;
+  font-weight: 620;
+}
+.emptyCart {
+  padding: 32px 16px;
+  background: #f6f8fb;
+  border-radius: 12px;
+}
+.check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--green);
+}
+.check {
+  padding-block: 10px;
+}
+.summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0;
+}
+.summary span {
+  background: #f2f5fb;
+  font-size: 12px;
+  color: #52617a;
+  padding: 13px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.summary b {
+  display: block;
+  color: #1b2740;
+  font-size: 16px;
+  margin-top: 5px;
+}
+.accountOrder {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+}
+.statement p,
+.document p {
+  overflow-wrap: anywhere;
+}
+td:has(.badge),
+td:has(button),
+td:has(.tools) {
+  max-width: none;
+  overflow: visible;
+}
+dialog td,
+dialog th {
+  padding: 11px 9px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: none;
+}
+td .badge {
+  white-space: nowrap;
+}
+.customerTabs {
+  margin-top: 0;
+  margin-bottom: 16px;
+}
+@media (max-width: 740px) {
+  #cart:has(.picker) {
+    grid-template-columns: 100%;
+  }
+  .picker {
+    border: 0;
+    padding: 0;
+  }
+  .summary span {
+    padding: 9px 6px;
+    font-size: 11px;
+  }
+  .summary b {
+    font-size: 13px;
+  }
+  .tabs button {
+    padding: 7px 9px;
+    font-size: 12px;
+  }
+  dialog {
+    padding: 16px;
+  }
+  .statement td,
+  .statement th {
+    padding: 9px 4px;
+    font-size: 11px;
+  }
+  .statement .tools button {
+    font-size: 12px;
+  }
+  .statement .row {
+    gap: 6px;
+  }
+  .statement .link {
+    display: inline-flex;
+  }
+  .statement .badge {
+    white-space: normal;
+    flex-shrink: 0;
+  }
+  .statement table {
+    table-layout: fixed;
+  }
+  #lines {
+    max-height: none;
+    overflow: visible;
+  }
+  #products {
+    max-height: 32dvh;
+  }
+}
+@media print {
+  dialog[open] {
+    inset: 0;
+    max-width: none;
+    overflow: visible;
+    box-shadow: none;
+    padding: 0;
+    margin: 0;
+    width: 100% !important;
+  }
+  body:has(dialog[open]) {
+    background: white;
+    overflow: visible;
+  }
+  dialog > .row button,
+  .statement button {
+    display: none !important;
+  }
+  .statement td,
+  td,
+  th {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    padding: 7px 4px;
+    font-size: 10pt;
+  }
+  tr,
+  .summary {
+    break-inside: avoid;
+  }
+  .document {
+    break-inside: avoid;
+  }
+  dialog > .row {
+    display: flex;
+  }
+}

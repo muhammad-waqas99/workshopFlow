@@ -20,11 +20,90 @@ let data,
   email,
   page = "Dashboard",
   timer;
-function toast(s) {
-  $("#toast").textContent = s;
-  clearTimeout(timer);
-  timer = setTimeout(() => ($("#toast").textContent = ""), 4000);
+import {
+  summarize,
+  methods,
+  units,
+  serviceTypes,
+  priceLine,
+  confirmed,
+  stockUse,
+} from "./model.js";
+let limited = false,
+  access = [],
+  returnTo,
+  accountTab = "Named",
+  chartMode = "Money";
+function animate(el, props) {
+  if (
+    el &&
+    window.gsap &&
+    !matchMedia("(prefers-reduced-motion: reduce)").matches
+  )
+    gsap.from(el, {
+      ...props,
+      duration: 0.22,
+      ease: "power2.out",
+      overwrite: true,
+      clearProps: "transform,opacity,visibility",
+    });
 }
+function toast(message, error = false) {
+  const node = $("#toast");
+  node.hidePopover?.();
+  node.className = error ? "issue" : "success";
+  node.innerHTML =
+    icon(error ? "circle-alert" : "circle-check", 21) +
+    "<span>" +
+    esc(message) +
+    '</span><button type="button" aria-label="Dismiss">' +
+    icon("x", 16) +
+    "</button>";
+  node.querySelector("button").onclick = () => {
+    node.hidePopover?.();
+    node.replaceChildren();
+  };
+  icons();
+  node.showPopover?.();
+  animate(node, { y: 8, opacity: 0.3 });
+  clearTimeout(timer);
+  timer = setTimeout(
+    () => node.querySelector("button")?.click(),
+    error ? 6500 : 3400,
+  );
+}
+async function post(path, body, after, msg) {
+  if (busy) return;
+  busy = true;
+  try {
+    await api(path, body);
+    modal.close();
+    render();
+    after?.();
+    toast(msg);
+  } catch (e) {
+    fail(e.message);
+  } finally {
+    busy = false;
+  }
+}
+document.addEventListener(
+  "invalid",
+  (e) => {
+    if (e.target.matches("input,select")) {
+      e.preventDefault();
+      if (e.target.form?.querySelector(":invalid") === e.target) {
+        e.target.focus();
+        fail(
+          (e.target.labels?.[0]?.firstChild?.textContent || "Field") +
+            " — " +
+            e.target.validationMessage,
+        );
+      }
+    }
+  },
+  true,
+);
 async function api(path, body) {
   const r = await fetch(
     "/api/" + path,
@@ -38,6 +117,8 @@ async function api(path, body) {
   );
   const result = await r.json();
   if (!r.ok) throw Error(result);
+  limited = result?.role === "staff";
+  access = result?.access || [];
   data = result?.data;
   rev = result?.rev;
   email = result?.email;
@@ -54,7 +135,7 @@ function auth(register = false) {
       page = "Dashboard";
       render();
     } catch (e) {
-      toast(e.message);
+      fail(e.message);
     }
   }
   $("form").onsubmit = (e) => {
@@ -74,7 +155,7 @@ api("session")
   .then(() => (data ? render() : auth()))
   .catch((e) => toast(e.message));
 import { sum, round, active, paid, due } from "./model.js";
-let period = 30,
+let period = 7,
   search = "",
   filter = "",
   busy = false;
@@ -89,10 +170,11 @@ const fmt = (date) =>
       })
     : "—";
 const btn = (label, a, i = "", cls = "") =>
-  `<button type="button" class="${cls}" data-action="${a}">${i ? icon(i, 16) : ""}${label}</button>`;
+  `<button type="button" class="${cls}" data-action="${a}" ${!label ? 'aria-label="' + esc(a.split(":")[0]) + '"' : ""}>${i ? icon(i, 16) : ""}${label}</button>`;
 const find = (k, id) => data[k].find((x) => x.id === +id);
 const name = (k, id) => esc(find(k, id)?.name || "Walk-in");
-const customer = (o) => name("customers", o.customer);
+const customer = (o) =>
+  o.customer ? name("customers", o.customer) : esc(o.walkInName || "Walk-in");
 const items = (o) => o.lines.map((l) => esc(l.name)).join(", ");
 const badge = (s) =>
   `<span class="badge b${statuses.indexOf(s)}">${esc(s)}</span>`;
@@ -124,7 +206,10 @@ const actions = {
     render();
     window.scrollTo(0, 0);
   },
-  close: () => modal.close(),
+  close: () => {
+    if (returnTo) returnTo();
+    else modal.close();
+  },
 };
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-action]");
@@ -133,11 +218,14 @@ document.addEventListener("click", (e) => {
   actions[key]?.(...args);
 });
 function render() {
-  const entries = Object.entries(pages);
+  if (limited) page = "Orders";
+  const entries = Object.entries(pages).filter(
+    ([k]) => !limited || k === "Orders",
+  );
   root.innerHTML = `<aside>${logo}<div class="workspace">${icon("store", 19)}<div><strong>${esc(data.name)}</strong><small>Main branch</small></div></div>
  <nav>${entries.map(([k, [i]], j) => (["WORKSPACE", "", "", "", "MANAGEMENT", "", "", "", "BUSINESS"][j] ? `<small>${j === 0 ? "Workspace" : j === 4 ? "Management" : "Business"}</small>` : "") + btn(k, "page:" + k, i, k === page ? "selected" : "")).join("")}</nav>
- <div class="account"><span class="avatar">OW</span><div><strong>Owner</strong><small>${esc(email)}</small></div>${btn("", "logout", "log-out", "plain")}</div></aside>
- <main><header>${btn("", "menu", "menu", "mobile plain")}<div class="crumb">${icon("panels-top-left")} Workspace ${icon("chevron-right", 14)} <b>${page}</b></div><div class="spacer"></div>${btn("Search", "lookup", "search", "plain")}${btn("", "alerts", "bell", "plain")}<span class="avatar">OW</span></header>
+ <div class="account"><span class="avatar">${limited ? "ST" : "AD"}</span><div><strong>${limited ? "Staff" : "Admin"}</strong><small>${esc(email)}</small></div>${btn("", "logout", "log-out", "plain")}</div></aside>
+ <main><header>${btn("", "menu", "menu", "mobile plain")}<div class="crumb">${icon("panels-top-left")} Workspace ${icon("chevron-right", 14)} <b>${page}</b></div><div class="spacer"></div>${btn("Search", "lookup", "search", "plain")}${btn("", "alerts", "bell", "plain")}<span class="avatar">${limited ? "ST" : "AD"}</span></header>
  <article><div class="row title"><div><h1>${page}</h1><p>${page === "Dashboard" ? "Here’s what’s happening at your workshop today." : esc(data.name) + " · Main branch"}</p></div><div class="tools">${page === "Dashboard" ? `<select id="period">${[7, 30, 90].map((n) => `<option value="${n}" ${n === period ? "selected" : ""}>Last ${n} days</option>`).join("")}</select>` : ""}${btn("New order", "newOrder", "plus", "primary")}</div></div>
  <div id="view">${pages[page][1]()}</div></article></main>`;
   icons();
@@ -240,17 +328,30 @@ function dashboard() {
  ${slices.map(([n, l], j) => `<div class="legend"><i style="background:${colors[j]}"></i>${esc(n)} <strong>${Math.round((100 * l.length) / count)}%</strong></div>`).join("") || "<p>No orders yet</p>"}</section></div>
  <section class="card list">${head("Recent orders", btn("View all", "page:Orders", "arrow-right", "link"))}${ordersTable(rows.slice(0, 6))}</section>`;
 }
+modal.oncancel = (e) => {
+  if (returnTo) {
+    e.preventDefault();
+    returnTo();
+  }
+};
 function show(title, content) {
+  returnTo = null;
+  modal.scrollTop = 0;
   modal.innerHTML =
     head(esc(title), btn("", "close", "x", "plain")) +
     content +
     '<p id="error"></p>';
-  if (!modal.open) modal.showModal();
+  if (!modal.open) {
+    modal.showModal();
+    animate(modal, { y: 6, opacity: 0.6 });
+  }
   icons();
 }
 function fail(message) {
-  if (modal.open) $("#error").textContent = message;
-  else toast(message);
+  if (message === "Failed to fetch")
+    message = "Connection lost. Check the server and retry.";
+  if (modal.open && $("#error")) $("#error").textContent = message;
+  toast(message, true);
 }
 async function save(fn, after) {
   if (busy) return;
@@ -353,21 +454,6 @@ const balance = (c) =>
       ) -
       sum(c.recoveries || [], (r) => r.amount),
   );
-const customers = () =>
-  list(
-    "Customer accounts",
-    btn("Add customer", "person", "plus"),
-    ["Customer", "Phone", "Orders", "Balance", ""],
-    data.customers
-      .filter((c) => match(c.name, c.phone))
-      .map((c) => [
-        btn(esc(c.name), "account:" + c.id, "", "link"),
-        esc(c.phone),
-        active(data).filter((o) => o.customer === c.id).length,
-        money(balance(c)),
-        btn("Edit", "person:" + c.id, "", "link"),
-      ]),
-  );
 function record(k, id, title, fields, validate, after) {
   const x = find(k, id) || {};
   edit(
@@ -387,7 +473,8 @@ function record(k, id, title, fields, validate, after) {
   );
 }
 Object.assign(actions, {
-  item: (id) =>
+  item: (id, after) => {
+    const s = find("stock", id) || {};
     record(
       "stock",
       id,
@@ -395,24 +482,86 @@ Object.assign(actions, {
       (x) =>
         options("type", "Type", ["Product", "Material", "Service"], x.type) +
         field("sku", "SKU / code", x.sku || "WF" + next(data.stock)) +
-        field("unit", "Unit", x.unit || "piece") +
+        options(
+          "unit",
+          "Billing unit",
+          [...new Set([...units, ...(x.unit ? [x.unit] : [])])],
+          x.unit,
+        ) +
         num("rate", "Selling rate", x.rate) +
-        num("cost", "Unit cost", x.cost) +
-        num("qty", "Received quantity including purchases", x.qty) +
-        num("min", "Low stock threshold", x.min),
+        num("cost", "Cost per unit", x.cost) +
+        optional("notes", "Short note", x.notes) +
+        '<div class="wide fields" id="specific"></div>',
       (d, v) => {
         check(
-          !d.stock.some(
-            (r) => r.id !== +id && r.sku?.toLowerCase() === v.sku.toLowerCase(),
-          ),
+          v.sku &&
+            !d.stock.some(
+              (r) =>
+                r.id !== +id && r.sku?.toLowerCase() === v.sku.toLowerCase(),
+            ),
           "Use a unique SKU.",
         );
         check(
-          v.type === "Service" || available(d, { ...v, id: +id }) >= 0,
-          "Quantity is below existing usage.",
+          !id ||
+            !d.orders.some((o) => o.lines.some((l) => l.item === +id)) ||
+            (s.unit === v.unit && s.type === v.type),
+          "This item has orders. Add a separate variant to change type or unit.",
         );
+        if (v.type === "Service") {
+          v.qty = v.min = 0;
+        } else
+          check(
+            available(d, { ...v, id: +id }) >= 0,
+            "Received quantity is below existing usage.",
+          );
       },
-    ),
+      after,
+    );
+    const type = $("[name=type]"),
+      unit = $("[name=unit]");
+    function sync() {
+      $("#specific").innerHTML =
+        type.value === "Service"
+          ? options(
+              "category",
+              "Service type",
+              [["", "Use item name"], ...serviceTypes],
+              s.category,
+            )
+          : options(
+              "category",
+              "Category",
+              [
+                ["", "Use item name"],
+                "SS 201",
+                "SS 304",
+                "MS Sheets (HR)",
+                "MS Sheets (CR)",
+                "Hardware",
+              ],
+              s.category,
+            ) +
+            optional("thickness", "Thickness / grade", s.thickness) +
+            num("qty", "Total received", s.qty) +
+            num("min", "Low stock threshold", s.min) +
+            (unit.value === "sheet"
+              ? num("width", "Sheet width (ft)", s.width || 4) +
+                num("length", "Sheet length (ft)", s.length || 8) +
+                num("areaRate", "Cut rate / sq ft", s.areaRate)
+              : "");
+    }
+    type.onchange = () => {
+      unit.value =
+        type.value === "Service"
+          ? "job"
+          : type.value === "Material"
+            ? "sheet"
+            : "piece";
+      sync();
+    };
+    unit.onchange = sync;
+    sync();
+  },
   person: (id, after) =>
     record(
       "customers",
@@ -424,40 +573,6 @@ Object.assign(actions, {
       null,
       after,
     ),
-  account: (id) => {
-    const c = find("customers", id);
-    show(
-      c.name,
-      `<p>${esc(c.phone)} · Opening ${money(c.opening)}</p>` +
-        head(
-          "Balance " + money(balance(c)),
-          btn("Receive payment", "recover:" + id, "plus"),
-        ) +
-        ordersTable(active(data).filter((o) => o.customer === +id)) +
-        table(
-          ["Recovery date", "Amount"],
-          (c.recoveries || []).map((r) => [fmt(r.date), money(r.amount)]),
-        ),
-    );
-  },
-  recover: (id) =>
-    edit("Receive payment", date() + num("amount", "Amount"), (d, v) => {
-      const c = d.customers.find((x) => x.id === +id);
-      check(
-        v.amount > 0 && v.amount <= balance(c),
-        "Enter an amount within the outstanding balance.",
-      );
-      let amount = v.amount;
-      const unpaid = active(d)
-        .filter((o) => o.customer === +id && due(o) > 0)
-        .reverse();
-      for (const o of unpaid) {
-        const part = Math.min(amount, due(o));
-        if (part) o.payments.push({ ...v, amount: part, method: "Cash" });
-        amount = round(amount - part);
-      }
-      if (amount) (c.recoveries ??= []).push({ ...v, amount });
-    }),
   lookup: () => {
     show(
       "Search workshop",
@@ -495,95 +610,287 @@ Object.assign(actions, {
     ),
 });
 let cart;
-const methods = ["Cash", "Bank transfer", "Card", "Other"];
-function checkout() {
+const optional = (k, t, v = "") =>
+  field(k, t + " (optional)", v, "text", "optional");
+const lineInfo = (l) =>
+  [
+    l.category,
+    l.thickness,
+    l.dimensions ? `${l.count} × ${l.width} × ${l.length} ft` : "",
+    l.external ? "Customer material" : "",
+    l.details,
+    l.notes,
+  ]
+    .filter(Boolean)
+    .map(esc)
+    .join(" · ");
+const labelFor = (c) =>
+  c.kind === "Sale"
+    ? "Counter sale"
+    : c.kind === "Quotation"
+      ? "New quotation"
+      : c.quoteId
+        ? "Approve quotation"
+        : "New order";
+function chooseCustomer() {
   const c = cart;
-  const quick = c.kind === "Sale",
+  const selected = find("customers", c.customer);
+  return `<div class="buyer"><div class="row"><b>Customer</b>${!c.fixed ? btn("New customer", "quick", "user-plus", "link") : ""}</div>
+ ${
+   c.fixed
+     ? "<strong>" + esc(selected.name) + "</strong>"
+     : `<div class="tabs">${c.kind === "Order" ? "" : btn("Walk-in", "buyer:walk", "", "" + (!c.named ? "on" : ""))}${btn("Saved customer", "buyer:named", "", c.named ? "on" : "")}</div>
+ ${c.named ? `<div class="combo"><input autocomplete="off" id="buyerSearch" aria-label="Search customers" placeholder="Search by name or phone" value="${esc(selected?.name)}">${btn("", "suggest", "chevron-down", "plain")}</div><div id="matches" hidden></div>` : `<input name="walkInName" placeholder="Walk-in name (optional)" maxlength="80" aria-label="Optional walk-in name" value="${esc(c.walkInName)}">`}`
+ }
+ ${c.named && selected ? `<small>${esc(selected.phone) || "Missing phone for pickup"} ${!limited ? btn("Edit", "buyerEdit", "", "link") : ""}</small>` : ""}
+ </div>`;
+}
+function customerMatches(query = "") {
+  const found = data.customers.filter((c) =>
+    (c.name + " " + c.phone).toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  const box = $("#matches");
+  box.hidden = false;
+  box.innerHTML =
+    found
+      .slice(0, 6)
+      .map((c) =>
+        btn(
+          esc(c.name) + " <small>" + esc(c.phone) + "</small>",
+          "choose:" + c.id,
+        ),
+      )
+      .join("") +
+    (found.length > 6
+      ? "<small>Type more to narrow results</small>"
+      : found.length
+        ? ""
+        : "<small>No match. Use New customer.</small>");
+}
+function productList(query = "") {
+  const group = (s) =>
+    s.type === "Service"
+      ? "Services"
+      : s.unit === "sheet"
+        ? "Sheets"
+        : "Products & materials";
+  const filtered = data.stock.filter((s) =>
+    [s.name, s.sku, s.category]
+      .join(" ")
+      .toLowerCase()
+      .includes(query.toLowerCase()),
+  );
+  return (
+    ["Services", "Sheets", "Products & materials"]
+      .map((g) => {
+        const rows = filtered.filter((s) => group(s) === g);
+        return rows.length
+          ? `<h3>${g}</h3><div class="tiles">${rows.map((s) => btn(`<span><b>${esc(s.name)}</b><small>${money(s.rate)} / ${esc(s.unit)}</small></span>`, "add:" + s.id, "plus")).join("")}</div>`
+          : "";
+      })
+      .join("") ||
+    "<p>No matching items. " +
+      (limited ? "Contact your admin." : "Add an item to the catalog.") +
+      "</p>"
+  );
+}
+function lineEditor(l, j) {
+  const s = find("stock", l.item),
+    area = l.cut || l.dimensions;
+  if (cart.quoteId)
+    return `<p>${esc(l.name)} · ${l.qty} ${esc(l.unit)} · ${money(l.qty * l.rate)}</p>`;
+  return `<section class="lineEditor" data-index="${j}"><div class="row"><strong>${esc(s.name)}</strong>${btn("Remove", "remove:" + j, "x", "plain")}</div>
+ <small>${[s.category, s.type, s.thickness, s.unit, s.type !== "Service" && !limited ? "Available " + available(data, s) : ""].filter(Boolean).map(esc).join(" · ")}</small>
+ <div class="fields">
+ ${
+   s.unit === "sheet"
+     ? options(
+         "mode",
+         "Sheet pricing",
+         [
+           ["full", "Full sheet"],
+           ["cut", "Cut to size (sq ft)"],
+         ],
+         l.cut ? "cut" : "full",
+       )
+     : s.unit === "sq ft"
+       ? options(
+           "mode",
+           "Measurement",
+           [
+             ["area", "Enter area"],
+             ["cut", "Width × length"],
+           ],
+           area ? "cut" : "area",
+         )
+       : ""
+ }
+ ${area ? num("width", "Width (ft)", l.width) + num("length", "Length (ft)", l.length) + num("count", "Pieces", l.count) : num("qty", "Quantity (" + esc(s.unit) + ")", l.qty)}
+ ${field("rate", "Rate / " + esc(area ? "sq ft" : s.unit), l.rate, "number", limited || l.external ? "readonly" : "")}
+ ${s.type === "Material" ? options("owner", "Material from", ["Workshop", "Customer"], l.external ? "Customer" : "Workshop") : ""}
+ ${s.type === "Service" ? optional("details", "Job details", l.details) : ""}
+ ${optional("notes", "Short note", l.notes)}
+ </div><div class="lineSum"></div></section>`;
+}
+function syncCart() {
+  const f = $("#cart");
+  if (!f) return;
+  const c = cart;
+  for (const k of [
+    "walkInName",
+    "due",
+    "notes",
+    "discount",
+    "amount",
+    "method",
+  ]) {
+    const el = f.querySelector("[name=" + k + "]");
+    if (el) c[k] = el.type === "number" ? +el.value : el.value.trim();
+  }
+  f.querySelectorAll(".lineEditor").forEach((box) => {
+    const l = c.lines[+box.dataset.index],
+      s = find("stock", l.item);
+    for (const el of box.querySelectorAll("input"))
+      l[el.name] = el.type === "number" ? +el.value : el.value;
+    const area = l.cut || l.dimensions;
+    if (area) l.qty = round(l.width * l.length * l.count);
+    box.querySelector(".lineSum").textContent =
+      (area ? l.qty + " sq ft · " : "") + money(round(l.qty * l.rate));
+  });
+  const bill = total(c);
+  $("#bill").textContent = money(bill);
+  if ($("#remaining"))
+    $("#remaining").textContent = money(round(bill - c.amount));
+}
+function checkout() {
+  const c = cart,
+    quick = c.kind === "Sale",
     quote = c.kind === "Quotation";
   show(
-    "New " + c.kind.toLowerCase(),
-    `<form id="cart">
- ${pick("customer", "Customer", "customers", c.customer, "Walk-in")}${btn("Quick add customer", "quick", "user-plus")}
- ${pick("item", "Product or service", "stock", c.item, "Choose an item")}${num("qty", "Quantity", c.qty ?? 1)}${num("rate", "Unit rate", c.rate)}
- <label class="check"><input type="checkbox" name="external" ${c.external ? "checked" : ""}> Customer material</label>
- <div class="wide">${btn("Add line", "line", "plus")}${table(
-   ["Item", "Qty", "Price", ""],
-   c.lines.map((l, j) => [
-     esc(l.name) + (l.external ? " (customer)" : ""),
-     l.qty + " " + esc(l.unit),
-     money(l.rate * l.qty),
-     btn("", "remove:" + j, "x", "plain"),
-   ]),
- )}</div>
- ${num("discount", "Discount", c.discount)}${date("due", quote ? "Valid until" : quick ? "Sale date" : "Delivery date", c.due)}
- ${quote ? "" : num("amount", "Received", c.amount) + options("method", "Payment method", methods, c.method)}
- ${field("notes", "Notes / instructions", c.notes, "text", "optional")}
- <div class="wide row"><b id="total"></b>${quote ? "" : btn("Pay in full", "full")}</div>
- <button class="primary">${quote ? "Save quote" : quick ? "Complete sale" : "Confirm order"}</button></form>`,
+    labelFor(c),
+    `<p class="intro">${quote ? "Send an estimate. Approval creates the order." : quick ? "Hand over items now. For later pickup, use New order." : "Schedule workshop work for later pickup."}</p>
+ <form id="cart"><div class="picker">${chooseCustomer()}
+ ${c.quoteId ? "" : `<div class="row"><b>Choose items</b>${limited ? "" : btn("New item", "quickItem", "plus", "link")}</div><input type="search" id="productSearch" placeholder="Find a service or product" aria-label="Find a service or product"><div id="products">${productList()}</div>`}
+ </div><div class="basket"><div class="row"><h2>${quick ? "Sale" : quote ? "Estimate" : "Job"} · ${c.lines.length} items</h2><b id="bill"></b></div>
+ <div id="lines">${c.lines.map(lineEditor).join("") || '<p class="emptyCart">Choose an item to add it here. You can change quantity and details before saving.</p>'}</div>
+ <div class="fields">${quick ? "" : date("due", quote ? "Valid until" : "Pickup date", c.due)}${limited ? "" : field("discount", "Discount", c.discount, "number", c.quoteId ? "readonly" : "")}${optional("notes", "Short note", c.notes)}</div>
+ <button class="primary wide">${quote ? "Review quotation" : quick ? "Review & pay" : c.quoteId ? "Review approval" : "Review order"} ${icon("arrow-right")}</button></div></form>`,
   );
   const f = $("#cart");
-  function update() {
-    Object.assign(c, values(f), {
-      customer: +f.elements.customer.value,
-      external: f.elements.external.checked,
-    });
-    $("#total").textContent =
-      "Total " +
-      money(total(c)) +
-      (quote ? "" : " · Balance " + money(round(total(c) - c.amount)));
-  }
-  f.oninput = update;
-  update();
-  f.querySelector("[name=item]").onchange = () => {
-    f.elements.rate.value =
-      find("stock", f.querySelector("[name=item]").value)?.rate || 0;
-    update();
+  f.oninput = (e) => {
+    if (e.target.id === "buyerSearch") {
+      c.customer = 0;
+      customerMatches(e.target.value);
+    }
+    if (e.target.id === "productSearch") {
+      $("#products").innerHTML = productList(e.target.value);
+      icons();
+    }
+    syncCart();
+  };
+  if ($("#buyerSearch"))
+    $("#buyerSearch").onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === "ArrowDown") {
+        e.preventDefault();
+        if ($("#matches").hidden) customerMatches();
+        $("#matches button")?.focus();
+      }
+    };
+  f.onchange = (e) => {
+    const box = e.target.closest(".lineEditor");
+    if (!box) return;
+    const l = c.lines[+box.dataset.index],
+      s = find("stock", l.item);
+    if (e.target.name === "mode") {
+      const cut = e.target.value === "cut";
+      l.cut = s.unit === "sheet" && cut;
+      l.dimensions = cut;
+      l.qty = 1;
+      l.count = 1;
+      l.width = l.length = 1;
+    } else if (e.target.name === "owner")
+      l.external = e.target.value === "Customer";
+    else return;
+    l.rate = l.external ? 0 : l.cut ? (s.areaRate ?? 0) : s.rate;
+    box.outerHTML = lineEditor(l, +box.dataset.index);
+    icons();
+    syncCart();
   };
   f.onsubmit = (e) => {
     e.preventDefault();
-    update();
-    save(
-      (d) => {
-        check(
-          c.lines.length && total(c) >= 0,
-          "Add items and check the discount.",
+    syncCart();
+    try {
+      check(c.lines.length, "Choose a service or product first.");
+      check(
+        !c.named || c.customer,
+        "Choose a matching customer or use New customer.",
+      );
+      check(
+        quick || quote || find("customers", c.customer)?.phone,
+        "Pickup needs a customer phone. Select or edit the customer.",
+      );
+      check(total(c) >= 0, "Discount exceeds the subtotal.");
+      if (!c.quoteId)
+        c.lines = c.lines.map((l) =>
+          priceLine(find("stock", l.item), l, limited),
         );
-        const o = {
-          id: next(d.orders) + 1000 * (d.orders.length === 0),
-          customer: c.customer,
-          date: day(),
-          due: c.due,
-          discount: c.discount,
-          notes: c.notes,
-          lines: c.lines,
-          payments: [],
-          status: quick ? "Delivered" : "Queued",
-        };
-        if (quote) {
-          d.quotes.unshift({ ...o, id: next(d.quotes), status: "Pending" });
-          return;
-        }
-        check(c.amount <= total(c), "Received exceeds total.");
-        check(
-          (quick && c.amount === total(c)) ||
-            find("customers", c.customer)?.phone,
-          "Choose a customer with a phone number for pickup or credit.",
-        );
-        if (quick) o.date = c.due;
-        if (c.amount)
-          o.payments.push({ date: o.date, method: c.method, amount: c.amount });
-        d.orders.unshift(o);
-        for (const s of d.stock)
-          check(
-            s.type === "Service" || available(d, s) >= 0,
-            "Insufficient stock for " + s.name,
-          );
-        if (c.quoteId)
-          d.quotes.find((q) => q.id === c.quoteId).status = "Converted";
+      review();
+    } catch (e) {
+      fail(e.message);
+    }
+  };
+  syncCart();
+}
+function review() {
+  const c = cart,
+    sale = c.kind === "Sale",
+    quote = c.kind === "Quotation",
+    collect = !limited && !quote;
+  if (!c.customer && sale) c.amount = total(c);
+  show(
+    labelFor(c),
+    `<p>${customer(c)} · ${sale ? "Immediate handover" : fmt(c.due)}</p>${lineTable(c)}
+ ${head("Total " + money(total(c)), btn("Edit details", "backCart", "pencil", "link"))}
+ <form id="cart">${collect ? `${field("amount", sale ? "Payment amount" : "Advance received", c.amount, "number", !c.customer ? "readonly" : "")}${options("method", "Method", methods, c.method)}<div class="row wide"><span>Balance <b id="remaining"></b></span>${c.customer ? btn("Pay in full", "full") : ""}</div><label class="check wide" id="confirmLabel"><input type="checkbox" id="confirmed">I confirm this payment was received</label>${!c.customer ? '<p class="wide">For credit, edit details and select a saved customer.</p>' : ""}` : ""}
+ <button class="primary">${quote ? "Save pending quotation" : sale ? "Complete sale" : c.quoteId ? "Approve & create order" : "Create order"}</button></form><span hidden id="bill"></span>`,
+  );
+  const form = $("#cart");
+  function update() {
+    syncCart();
+    if (collect) {
+      $("#confirmed").checked = false;
+      $("#confirmLabel").hidden = !c.amount;
+      $("#confirmed").required = c.amount > 0;
+    }
+  }
+  update();
+  form.oninput = (e) => {
+    if (e.target.id !== "confirmed") update();
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    syncCart();
+    c.confirmed = !!$("#confirmed")?.checked;
+    post(
+      "ticket",
+      {
+        rev,
+        ticket: {
+          ...c,
+          newCustomer: c.customer === -1 ? c.newCustomer : undefined,
+        },
       },
       () => {
-        if (!quote) actions.order(data.orders[0].id);
+        if (quote) {
+          actions.page("Quotations");
+          actions.quote(data.quotes[0].id);
+        } else actions.order(data.orders[0].id);
       },
+      quote
+        ? "Quotation saved for approval"
+        : sale
+          ? "Sale completed"
+          : "Order created",
     );
   };
 }
@@ -591,90 +898,322 @@ Object.assign(actions, {
   newOrder: (kind = "Order") => {
     cart = {
       kind,
+      named: kind === "Order",
+      customer: 0,
       lines: [],
       discount: 0,
       amount: 0,
-      due: day(kind === "Quotation" ? 14 : kind === "Order" ? 3 : 0),
+      due: day(kind === "Quotation" ? 14 : 3),
     };
     checkout();
   },
-  quick: () =>
-    actions.person(null, () => {
-      cart.customer = data.customers.at(-1).id;
-      checkout();
-    }),
+  backCart: checkout,
   full: () => {
-    $("#cart").elements.amount.value = Math.max(0, total(cart));
-    $("#cart").oninput();
+    $("[name=amount]").value = total(cart);
+    $("[name=amount]").dispatchEvent(new Event("input", { bubbles: true }));
   },
-  line: () => {
-    const s = find("stock", cart.item);
-    if (!s || cart.qty <= 0 || cart.rate < 0)
-      return fail("Choose an item and enter a valid quantity and price.");
-    cart.lines.push({
-      name: s.name,
-      unit: s.unit,
-      item: s.id,
-      qty: cart.qty,
-      cost: cart.external ? 0 : s.cost,
-      type: s.type,
-      rate: cart.external ? 0 : cart.rate,
-      external: cart.external,
-    });
-    cart.qty = 1;
-    cart.external = false;
+  buyer: (m) => {
+    cart.named = m === "named";
+    cart.customer = 0;
     checkout();
+  },
+  suggest: () => {
+    if ($("#matches").hidden) customerMatches();
+    else $("#matches").hidden = true;
+  },
+  choose: (id) => {
+    cart.customer = +id;
+    checkout();
+  },
+  add: (id) => {
+    const s = find("stock", id);
+    cart.lines.push({ item: s.id, qty: 1, rate: s.rate });
+    $("#lines").innerHTML = cart.lines.map(lineEditor).join("");
+    icons();
+    syncCart();
+    const target = $("#lines").lastElementChild;
+    target.scrollIntoView({ block: "nearest" });
+    animate(target, { x: 5, opacity: 0.5 });
   },
   remove: (j) => {
     cart.lines.splice(+j, 1);
     checkout();
   },
+  quickItem: () => {
+    actions.item(null, () => {
+      checkout();
+      actions.add(data.stock.at(-1).id);
+    });
+    returnTo = checkout;
+  },
+  quick: () => {
+    if (limited) {
+      show(
+        "New customer",
+        "<form>" +
+          field("name", "Name") +
+          field("phone", "Phone") +
+          '<button class="primary">Use customer</button></form>',
+      );
+      $("dialog form").onsubmit = (e) => {
+        e.preventDefault();
+        cart.newCustomer = values(e.target);
+        cart.named = true;
+        cart.customer = -1;
+        data.customers = data.customers.filter((x) => x.id !== -1);
+        data.customers.push({ ...cart.newCustomer, id: -1 });
+        checkout();
+      };
+    } else
+      actions.person(null, () => {
+        cart.named = true;
+        cart.customer = data.customers.at(-1).id;
+        checkout();
+      });
+    returnTo = checkout;
+  },
+  buyerEdit: () => {
+    actions.person(cart.customer, checkout);
+    returnTo = checkout;
+  },
   convert: (id) => {
+    const q = find("quotes", id);
     cart = {
-      ...structuredClone(find("quotes", id)),
+      ...structuredClone(q),
       kind: "Order",
-      quoteId: +id,
+      quoteId: q.id,
+      fixed: !!q.customer,
+      named: true,
       due: day(3),
       amount: 0,
     };
     checkout();
   },
-  order: (id) => {
+});
+const lineTable = (o) =>
+  table(
+    ["Item & details", "Quantity", "Rate", "Total"],
+    o.lines.map((l) => [
+      esc(l.name) + "<small>" + lineInfo(l) + "</small>",
+      l.qty + " " + esc(l.unit),
+      money(l.rate),
+      money(round(l.qty * l.rate)),
+    ]),
+  );
+const settlement = (o) =>
+  o.status === "Cancelled"
+    ? "Cancelled"
+    : due(o) === 0
+      ? "Paid"
+      : paid(o)
+        ? "Part paid"
+        : "Unpaid";
+const totals = (o) =>
+  `<div class="summary"><span>Net sales<b>${money(total(o))}</b></span><span>Paid<b>${money(paid(o))}</b></span><span>Outstanding<b>${money(due(o))}</b></span></div>`;
+const details = (
+  o,
+) => `<section class="document"><p>${fmt(o.date)} · ${badge(o.status)} · ${settlement(o)}</p><p>${esc(o.notes)}</p>${lineTable(o)}<p>Discount ${money(o.discount)}</p>${totals(o)}
+${
+  o.payments.length
+    ? table(
+        ["Received", "Method", "Amount"],
+        o.payments
+          .filter(confirmed)
+          .map((p) => [fmt(p.date), esc(p.method), money(p.amount)]),
+      )
+    : ""
+}</section>`;
+const walkIns = () => active(data).filter((o) => !o.customer);
+function customers() {
+  const walks = walkIns();
+  return (
+    `<div class="tabs customerTabs">${btn("Customer accounts", "accounts:Named", "users", accountTab === "Named" ? "on" : "")}${btn("Walk-ins · " + walks.length, "accounts:Walk", "footprints", accountTab === "Walk" ? "on" : "")}</div>` +
+    (accountTab === "Walk"
+      ? list(
+          "Walk-in visits",
+          btn("Counter sale", "newOrder:Sale", "shopping-cart"),
+          ["Receipt", "Date", "Name", "Items", "Paid", "Balance"],
+          walks
+            .filter((o) => match(o.walkInName, items(o), o.id))
+            .map((o) => [
+              btn("#" + o.id, "order:" + o.id, "", "link"),
+              fmt(o.date),
+              esc(o.walkInName || "Anonymous"),
+              items(o),
+              money(paid(o)),
+              money(due(o)),
+            ]),
+        )
+      : list(
+          "Customers",
+          btn("Add customer", "person", "plus"),
+          ["Name", "Phone", "Orders", "Sales", "Received", "Outstanding", ""],
+          data.customers
+            .filter((c) => match(c.name, c.phone))
+            .map((c) => {
+              const orders = active(data).filter((o) => o.customer === c.id);
+              return [
+                btn(esc(c.name), "account:" + c.id, "", "link"),
+                esc(c.phone),
+                orders.length,
+                money(sum(orders, total)),
+                money(
+                  sum(orders, paid) + sum(c.recoveries || [], (p) => p.amount),
+                ),
+                money(balance(c)),
+                btn("Edit", "person:" + c.id, "", "link"),
+              ];
+            }),
+        ))
+  );
+}
+function paymentForm(title, limit, fn, after) {
+  edit(
+    title,
+    date() +
+      num("amount", "Amount", limit) +
+      options("method", "Method", methods) +
+      '<label class="check wide"><input type="checkbox" required name="confirm">I confirm this payment was received</label>',
+    (d, v) => {
+      check(
+        v.confirm && v.amount > 0 && v.amount <= limit && v.date <= day(),
+        "Check the payment, balance and date.",
+      );
+      fn(d, {
+        amount: v.amount,
+        method: v.method,
+        date: v.date,
+        confirmed: true,
+      });
+    },
+    after,
+    "Record payment",
+  );
+  returnTo = after;
+}
+Object.assign(actions, {
+  accounts: (t) => {
+    accountTab = t;
+    search = "";
+    render();
+  },
+  account: (id) => {
+    const c = find("customers", id),
+      orders = data.orders.filter((o) => o.customer === c.id),
+      live = orders.filter((o) => o.status !== "Cancelled"),
+      quotes = data.quotes.filter((q) => q.customer === c.id);
+    const receipts = sum(live, paid) + sum(c.recoveries || [], (p) => p.amount);
+    show(
+      c.name,
+      `<div class="statement"><p>${esc(data.name)} · Customer statement · ${fmt(day())}</p><p>${esc(c.phone)} · Opening ${money(c.opening)}</p>
+ <div class="summary"><span>Sales<b>${money(sum(live, total))}</b></span><span>Received<b>${money(receipts)}</b></span><span>Outstanding<b>${money(balance(c))}</b></span></div>
+ <div class="tools">${btn("Edit customer", "editAccount:" + id, "pencil")}${balance(c) > 0 ? btn("Receive payment", "recover:" + id, "banknote") : ""}${btn("Print / Save PDF", "print", "printer")}</div>
+ ${
+   (c.recoveries || []).length
+     ? table(
+         ["Opening balance recovery", "Received"],
+         c.recoveries.map((r) => [fmt(r.date), money(r.amount)]),
+       )
+     : ""
+ }
+ <h3>Orders · ${orders.length}</h3>${orders.map((o) => `<div class="accountOrder">${head("Order #" + o.id, btn("View invoice", "invoice:" + id + ":" + o.id, "arrow-up-right", "link"))}${details(o)}</div>`).join("")}
+ <h3>Quotations · ${quotes.length}</h3>${quotes.map((q) => `<p>Quote #${q.id} · ${fmt(q.date)} · ${esc(q.status)} · ${money(total(q))}</p>${lineTable(q)}`).join("")}</div>`,
+    );
+  },
+  editAccount: (id) => {
+    const back = () => actions.account(id);
+    actions.person(id, back);
+    returnTo = back;
+  },
+  invoice: (id, oid) => actions.order(oid, () => actions.account(id)),
+  order: (id, back) => {
     const o = find("orders", id);
     show(
-      "Order #" + o.id,
-      `<p>${customer(o)} · ${fmt(o.date)} · ${badge(o.status)}</p><p>${esc(o.notes)}</p>` +
-        table(
-          ["Item", "Qty", "Rate", "Total"],
-          o.lines.map((l) => [
-            esc(l.name),
-            l.qty + " " + esc(l.unit),
-            money(l.rate),
-            money(l.qty * l.rate),
-          ]),
-        ) +
-        head("Total " + money(total(o))) +
-        `<p>Discount ${money(o.discount)} · Paid ${money(paid(o))} · Due ${money(due(o))}</p>` +
-        table(
-          ["Payment date", "Method", "Amount"],
-          o.payments.map((p) => [fmt(p.date), esc(p.method), money(p.amount)]),
-        ) +
-        `<div class="tools">${btn("Print receipt", "print", "printer")}${!["Cancelled", "Delivered"].includes(o.status) ? btn("Update job", "job:" + id, "pencil") : ""}${due(o) > 0 && o.status !== "Cancelled" ? btn("Receive payment", "pay:" + id, "plus", "primary") : ""}</div>`,
+      "Invoice #" + id,
+      `<div class="statement"><h3>${esc(data.name)}</h3><p>${customer(o)} · ${esc(find("customers", o.customer)?.phone)} · ${o.kind === "Sale" ? "Counter sale" : "Due " + fmt(o.due)}</p>${details(o)}
+ <div class="tools">${btn("Print / Save PDF", "print", "printer")}${limited ? "" : btn("Edit details", "amend:" + id, "pencil") + (!["Delivered", "Cancelled"].includes(o.status) ? btn("Update job", "job:" + id) : "") + (due(o) > 0 && o.status !== "Cancelled" ? btn("Receive payment", "pay:" + id, "plus", "primary") : "")}</div></div>`,
+    );
+    returnTo = back;
+  },
+  amend: (id) => {
+    const o = find("orders", id),
+      back = returnTo,
+      again = () => actions.order(id, back);
+    edit(
+      "Edit invoice details",
+      (o.customer ? "" : optional("walkInName", "Walk-in name", o.walkInName)) +
+        optional("notes", "Short note", o.notes) +
+        (o.status === "Delivered" ? "" : date("due", "Due date", o.due)) +
+        '<p class="wide">Posted quantities and rates are locked to preserve the original bill.</p>',
+      (d, v) =>
+        Object.assign(
+          d.orders.find((o) => o.id === +id),
+          v,
+        ),
+      again,
+    );
+    returnTo = again;
+  },
+  pay: (id) => {
+    const back = returnTo;
+    paymentForm(
+      "Payment for #" + id,
+      due(find("orders", id)),
+      (d, v) => d.orders.find((o) => o.id === +id).payments.push(v),
+      () => actions.order(id, back),
+    );
+  },
+  recover: (id) =>
+    paymentForm(
+      "Receive payment · oldest orders first",
+      balance(find("customers", id)),
+      (d, v) => {
+        let amount = v.amount;
+        for (const o of active(d)
+          .filter((o) => o.customer === +id && due(o) > 0)
+          .reverse()) {
+          const part = Math.min(amount, due(o));
+          if (part) o.payments.push({ ...v, amount: part });
+          amount = round(amount - part);
+        }
+        if (amount)
+          (d.customers.find((c) => c.id === +id).recoveries ??= []).push({
+            ...v,
+            amount,
+          });
+      },
+      () => actions.account(id),
+    ),
+  quote: (id) => {
+    const q = find("quotes", id);
+    show(
+      "Quotation #" + q.id,
+      `<p>${esc(data.name)} · ${customer(q)} · Valid until ${fmt(q.due)}</p><p>${esc(q.notes)}</p>${lineTable(q)}${head("Estimate " + money(total(q)), badge(q.status))}<div class="tools">${btn("Print / Save PDF", "print", "printer")}${q.status === "Pending" && q.due >= day() ? btn("Review approval", "convert:" + id, "check", "primary") : ""}</div>`,
     );
   },
   print: () => window.print(),
-  pay: (id) =>
-    edit(
-      "Payment #" + id,
-      date() +
-        num("amount", "Received", due(find("orders", id))) +
-        options("method", "Payment method", methods),
-      (d, v) => {
-        const o = d.orders.find((x) => x.id === +id);
-        check(v.amount > 0 && v.amount <= due(o), "Check the amount due.");
-        o.payments.push(v);
-      },
-      () => actions.order(id),
+  access: (id) => {
+    const current = access.find((a) => a.staffId === +id);
+    show(
+      "Order entry access",
+      `<p>Staff can take orders and view their own jobs. Only admins can confirm payments, edit stock or see costs and payroll.</p><form>${field("email", "Staff email", current?.email, "email")}${field("password", "New password", "", "password", 'minlength="8" autocomplete="new-password"')}<button class="primary">${current ? "Update access" : "Enable staff login"}</button>${current ? btn("Revoke access", "revoke:" + id) : ""}</form>`,
+    );
+    $("dialog form").onsubmit = (e) => {
+      e.preventDefault();
+      post(
+        "access",
+        { staffId: +id, ...Object.fromEntries(new FormData(e.target)) },
+        null,
+        "Staff access saved",
+      );
+    };
+  },
+  revoke: (id) =>
+    post(
+      "access",
+      { staffId: +id, revoke: true },
+      null,
+      "Staff access revoked",
     ),
 });
 Object.assign(pages, {
@@ -714,17 +1253,26 @@ Object.assign(pages, {
       list(
         "Quotations",
         btn("New quotation", "newOrder:Quotation", "plus"),
-        ["Customer", "Items", "Total", "Valid until", "Status", ""],
+        [
+          "Quotation",
+          "Customer",
+          "Items",
+          "Total",
+          "Valid until",
+          "Status",
+          "",
+        ],
         data.quotes
           .filter((o) => match(customer(o), items(o)))
           .map((o) => [
+            btn("#" + o.id, "quote:" + o.id, "", "link"),
             customer(o),
             items(o),
             money(total(o)),
             fmt(o.due),
             o.status,
             o.status === "Pending" && o.due >= day()
-              ? btn("Convert to order", "convert:" + o.id)
+              ? btn("Review approval", "convert:" + o.id)
               : "—",
           ]),
       ),
@@ -747,6 +1295,8 @@ pages.Production = [
 ];
 actions.job = (id) => {
   const o = find("orders", id);
+  const back = modal.open ? returnTo : null,
+    again = modal.open ? () => actions.order(id, back) : null;
   edit(
     "Job #" + id,
     `<p class="wide">${customer(o)} · ${items(o)}</p>` +
@@ -768,7 +1318,9 @@ actions.job = (id) => {
         { staff: +v.staff },
       );
     },
+    again,
   );
+  returnTo = again;
 };
 pages.Inventory = [
   "warehouse",
@@ -837,7 +1389,7 @@ pages.Team = [
     list(
       "Employees",
       btn("Add employee", "employee", "plus"),
-      ["Employee", "Role", "Monthly salary", ""],
+      ["Employee", "Role", "Monthly salary", "", "Login"],
       data.staff
         .filter((s) => match(s.name, s.role))
         .map((s) => [
@@ -845,6 +1397,12 @@ pages.Team = [
           esc(s.role),
           money(s.salary),
           btn("Edit", "employee:" + s.id),
+          btn(
+            access.some((a) => a.staffId === s.id)
+              ? "Manage access"
+              : "Enable login",
+            "access:" + s.id,
+          ),
         ]),
     ),
 ];
