@@ -24,6 +24,7 @@ let data,
 import {
   summarize,
   payrollCost,
+  directCost,
   methods,
   units,
   serviceTypes,
@@ -208,15 +209,23 @@ const head = (title, action = "") =>
   `<div class="row"><h2>${title}</h2>${action}</div>`;
 const table = (cols, rows) =>
   `<div class="scroll"><table><thead><tr>${cols.map((c) => "<th>" + c + "</th>").join("")}</tr></thead><tbody>${rows.map((r) => "<tr>" + r.map((v) => "<td>" + v + "</td>").join("") + "</tr>").join("") || `<tr><td class="blank" colspan="${cols.length}">No records to show</td></tr>`}</tbody></table></div>`;
-const ordersTable = (rows) =>
+const ordersTable = (rows, debt = false) =>
   table(
-    ["Order", "Customer", "Items", "Due date", "Amount", "Status", ""],
+    [
+      "Order",
+      "Customer",
+      "Items",
+      "Due date",
+      debt ? "Outstanding" : "Amount",
+      "Status",
+      "",
+    ],
     rows.map((o) => [
       btn("#" + o.id, "order:" + o.id, "", "link"),
       customer(o),
       items(o),
       fmt(o.due),
-      money(total(o)),
+      money(debt ? due(o) : total(o)),
       badge(o.status),
       btn("", "order:" + o.id, "chevron-right", "plain"),
     ]),
@@ -451,7 +460,10 @@ Object.assign(actions, {
     if (k === "debt") {
       show(
         "Outstanding today",
-        ordersTable(active(data).filter((o) => due(o) > 0)) +
+        ordersTable(
+          active(data).filter((o) => due(o) > 0),
+          true,
+        ) +
           head("Opening balances remaining") +
           table(
             ["Customer", "Amount"],
@@ -822,6 +834,8 @@ const optional = (k, t, v = "") =>
 const lineInfo = (l) =>
   [
     l.category,
+    l.linear ? l.count + " × " + l.length + " ft" : "",
+    l.sheetWidth ? "Sheet " + l.sheetWidth + " × " + l.sheetLength + " ft" : "",
     l.thickness,
     l.dimensions ? `${l.count} × ${l.width} × ${l.length} ft` : "",
     l.external ? "Customer material" : "",
@@ -1001,7 +1015,7 @@ function lineEditor(l, j) {
          )
        : ""
  }
- ${area ? num("width", "Width (ft)", l.width) + num("length", "Length (ft)", l.length) + num("count", "Pieces", l.count) : num("qty", "Quantity (" + esc(s.unit) + ")", l.qty)}
+ ${s.unit === "running foot" ? num("length", "Length (ft)", l.length) + num("count", "Pieces", l.count) : area ? num("width", "Width (ft)", l.width) + num("length", "Length (ft)", l.length) + num("count", "Pieces", l.count) : num("qty", "Quantity (" + esc(s.unit) + ")", l.qty)}
  ${field("rate", "Rate / " + esc(area ? "sq ft" : s.unit), l.rate, "number", (limited && s.id > 0) || l.external ? "readonly" : "")}
  ${s.type === "Material" ? options("owner", "Material from", ["Workshop", "Customer"], l.external ? "Customer" : "Workshop") : ""}
  ${s.type === "Service" ? optional("details", "Job details", l.details) + (limited ? "" : field("jobCost", "Job cost (optional)", l.jobCost ?? "", "number", "optional")) : ""}
@@ -1037,8 +1051,13 @@ function syncCart() {
           : el.value;
     const area = l.cut || l.dimensions;
     if (area) l.qty = round(l.width * l.length * l.count);
+    if (s.unit === "running foot") l.qty = round(l.length * l.count);
     box.querySelector(".lineSum").textContent =
-      (area ? l.qty + " sq ft · " : "") +
+      (area
+        ? l.qty + " sq ft · "
+        : s.unit === "running foot"
+          ? l.qty + " ft · "
+          : "") +
       "Total bill " +
       money(round(l.qty * l.rate));
   });
@@ -1323,14 +1342,19 @@ const totals = (o) =>
   `<div class="summary"><span>Net sales<b>${money(total(o))}</b></span><span>Paid<b>${money(paid(o))}</b></span><span>Outstanding<b>${money(due(o))}</b></span></div>`;
 const details = (
   o,
-) => `<section class="document"><p>${fmt(o.date)} · ${badge(o.status)} · ${settlement(o)}</p><p>${esc(o.notes)}</p>${lineTable(o)}<p>Discount ${money(o.discount)}</p>${o.status === "Cancelled" ? "<p>Cancelled · excluded from totals</p>" : totals(o)}
+) => `<section class="document"><p>${fmt(o.date)} · ${badge(o.status)} · ${settlement(o)}</p><p>${esc(o.notes)}</p>${lineTable(o)}<p>Total bill ${money(round(total(o) + o.discount))} · Discount ${money(o.discount)}</p>${o.status === "Cancelled" ? "<p>Cancelled · excluded from totals</p>" : totals(o)}
 ${
   o.payments.length
     ? table(
-        ["Received", "Method", "Amount"],
+        ["Received", "Receipt", "Method", "Amount"],
         o.payments
           .filter(confirmed)
-          .map((p) => [fmt(p.date), esc(p.method), money(p.amount)]),
+          .map((p) => [
+            fmt(p.date),
+            esc(p.receipt || "—") + (p.advance ? " · Advance" : ""),
+            esc(p.method),
+            money(p.amount),
+          ]),
       )
     : ""
 }</section>`;
@@ -1395,6 +1419,7 @@ function paymentForm(title, limit, fn, after) {
         "Check the payment, balance and date.",
       );
       fn(d, {
+        receipt: "RC-" + rev,
         amount: v.amount,
         method: v.method,
         date: v.date,
@@ -1452,7 +1477,7 @@ Object.assign(actions, {
     const o = find("orders", id);
     show(
       "Invoice #" + id,
-      `<div class="statement"><h3>${esc(data.name)}</h3><p>${customer(o)} · ${esc(find("customers", o.customer)?.phone)} · ${o.kind === "Sale" ? "Counter sale" : "Due " + fmt(o.due)}</p>${details(o)}
+      `<div class="statement"><h3>${esc(data.name)}</h3><p>${customer(o)} · ${esc(find("customers", o.customer)?.phone)} · ${o.kind === "Sale" ? "Counter sale" : "Due " + fmt(o.due)}</p>${details(o)}${limited || o.status === "Cancelled" ? "" : `<p class="internal">Admin only · Direct cost ${money(sum(o.lines, directCost))} · Margin ${money(round(total(o) - sum(o.lines, directCost)))}</p>`}
  <div class="tools">${btn("Print / Save PDF", "print", "printer")}${limited ? "" : btn("Edit details", "amend:" + id, "pencil") + (!["Delivered", "Cancelled"].includes(o.status) ? btn("Update job", "job:" + id) : "") + (due(o) > 0 && o.status !== "Cancelled" ? btn("Receive payment", "pay:" + id, "plus", "primary") : "")}</div></div>`,
     );
     returnTo = back;
@@ -1465,13 +1490,28 @@ Object.assign(actions, {
       "Edit invoice details",
       (o.customer ? "" : optional("walkInName", "Walk-in name", o.walkInName)) +
         optional("notes", "Short note", o.notes) +
+        o.lines
+          .map((l, i) =>
+            l.type === "Service"
+              ? `<div class="fields wide"><strong class="wide">${esc(l.name)}</strong>${optional("jobDetails" + i, "Job details", l.details)}${field("jobCost" + i, "Internal cost (optional)", l.jobCost ?? "", "number", "optional")}</div>`
+              : "",
+          )
+          .join("") +
         (o.status === "Delivered" ? "" : date("due", "Due date", o.due)) +
         '<p class="wide">Posted quantities and rates are locked to preserve the original bill.</p>',
-      (d, v) =>
-        Object.assign(
-          d.orders.find((o) => o.id === +id),
-          v,
-        ),
+      (d, v) => {
+        const target = d.orders.find((r) => r.id === +id);
+        target.lines.forEach((l, i) => {
+          if (l.type !== "Service") return;
+          l.details = v["jobDetails" + i];
+          if ($("dialog [name=jobCost" + i + "]").value === "")
+            delete l.jobCost;
+          else l.jobCost = v["jobCost" + i];
+          delete v["jobDetails" + i];
+          delete v["jobCost" + i];
+        });
+        Object.assign(target, v);
+      },
       again,
     );
     returnTo = again;
@@ -1515,7 +1555,7 @@ Object.assign(actions, {
     const q = find("quotes", id);
     show(
       "Quotation #" + q.id,
-      `<p>${esc(data.name)} · ${customer(q)} · Valid until ${fmt(q.due)}</p><p>${esc(q.notes)}</p>${lineTable(q)}${head("Estimate " + money(total(q)), badge(q.status))}<div class="tools">${btn("Print / Save PDF", "print", "printer")}${q.status === "Pending" && q.due >= day() ? btn("Review approval", "convert:" + id, "check", "primary") : ""}</div>`,
+      `<p>${esc(data.name)} · ${customer(q)} · Valid until ${fmt(q.due)}</p><p>${esc(q.notes)}</p>${lineTable(q)}<p>Discount ${money(q.discount)}</p>${head("Estimate " + money(total(q)), badge(q.status))}<div class="tools">${btn("Print / Save PDF", "print", "printer")}${q.status === "Pending" && q.due >= day() ? btn("Review approval", "convert:" + id, "check", "primary") : ""}</div>`,
     );
   },
   print: () => window.print(),
@@ -1551,7 +1591,12 @@ Object.assign(pages, {
       '<br><section class="card list">' +
       head("Today’s completed sales") +
       ordersTable(
-        data.orders.filter((o) => o.date === day() && o.status === "Delivered"),
+        data.orders.filter(
+          (o) =>
+            o.date === day() &&
+            o.status === "Delivered" &&
+            (!o.kind || o.kind === "Sale"),
+        ),
       ) +
       "</section>",
   ],
@@ -1569,7 +1614,7 @@ Object.assign(pages, {
             customer(o),
             items(o),
             fmt(o.due),
-            money(due(o)),
+            o.status === "Cancelled" ? "—" : money(due(o)),
             badge(o.status),
           ]),
       ),
@@ -1644,7 +1689,7 @@ actions.job = (id) => {
     again = modal.open ? () => actions.order(id, back) : null;
   edit(
     "Job #" + id,
-    `<div class="wide"><p>${customer(o)} · ${items(o)}</p>${lineTable(o)}<p>Bill ${money(round(total(o) + o.discount))} · Discount ${money(o.discount)} · Direct cost ${money(sum(o.lines, (l) => l.jobCost ?? stockUse(l) * (l.cost || 0)))}</p>${totals(o)}</div>` +
+    `<div class="wide"><p>${customer(o)} · ${items(o)}</p>${lineTable(o)}<p>Bill ${money(round(total(o) + o.discount))} · Discount ${money(o.discount)} · Direct cost ${money(sum(o.lines, directCost))}</p>${totals(o)}</div>` +
       options("status", "Production stage", statuses, o.status) +
       pick("staff", "Operator", "staff", o.staff, "Unassigned") +
       date("due", "Due date", o.due) +
@@ -2065,9 +2110,18 @@ function report() {
       4,
     ],
     Collections: [
-      ["Date", "Customer", "Method", "Amount"],
+      ["Date", "Customer", "Method", "Amount", "Receipt", "Allocation"],
       summarize(data, from || day(1 - period), to || day()).receipts.map(
-        (p) => [p.date, customer(p), esc(p.method || "Cash"), p.amount],
+        (p) => [
+          p.date,
+          customer(p),
+          esc(p.method || "Cash"),
+          p.amount,
+          esc(p.receipt || "—"),
+          p.order
+            ? (p.advance ? "Advance · #" : "Invoice #") + p.order
+            : "Opening balance",
+        ],
       ),
       3,
     ],

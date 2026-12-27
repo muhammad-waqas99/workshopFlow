@@ -250,3 +250,18 @@ test("payroll expense is separate from payout and advance recovery, voids stay o
   assert.equal(now.profit, 0);
   assert.equal(summarize(d, day(-1), day(-1)).profit, -42000);
 });
+
+test("running length uses pieces and measured feet, sheet pricing uses the saved dimensions", () => {
+  const piece = priceLine(
+    { id: 1, type: "Material", unit: "running foot" },
+    { length: 1.25, count: 3, rate: 20 },
+  );
+  assert.equal(piece.qty, 3.75);
+  assert.equal(
+    priceLine(
+      { id: 2, type: "Material", unit: "sheet", width: 5, length: 10 },
+      { cut: true, width: 5, length: 5, count: 1, rate: 21 },
+    ).stockQty,
+    0.5,
+  );
+});

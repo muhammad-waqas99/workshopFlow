@@ -29,6 +29,28 @@ const validReceipt = (p) =>
   methods.includes(p.method) &&
   /^\d{4}-\d{2}-\d{2}$/.test(p.date) &&
   p.date <= day();
+// Only job details and internal job cost are editable after posting.
+function sameInvoiceLines(next, previous) {
+  if (!Array.isArray(next) || next.length !== previous.length) return false;
+  return next.every((line, i) => {
+    const old = previous[i];
+    if (old.type !== "Service")
+      return JSON.stringify(line) === JSON.stringify(old);
+    const { jobCost, details, ...sale } = line;
+    const {
+      jobCost: originalCost,
+      details: originalDetails,
+      ...original
+    } = old;
+    return (
+      (jobCost === undefined ||
+        (Number.isFinite(jobCost) && jobCost >= 0 && jobCost <= 999999999)) &&
+      (details === undefined ||
+        (typeof details === "string" && details.length <= 150)) &&
+      JSON.stringify(sale) === JSON.stringify(original)
+    );
+  });
+}
 function staffView(d, id) {
   return {
     ...empty(d.name),
@@ -69,7 +91,10 @@ function staffView(d, id) {
     customers: d.customers.map(({ id, name, phone }) => ({ id, name, phone })),
     orders: d.orders
       .filter((o) => o.createdBy === id)
-      .map((o) => ({ ...o, lines: o.lines.map(({ cost, ...line }) => line) })),
+      .map((o) => ({
+        ...o,
+        lines: o.lines.map(({ cost, jobCost, ...line }) => line),
+      })),
   };
 }
 const files = {
@@ -294,7 +319,7 @@ createServer(async (req, res) => {
             const prev = originals.get(o.id);
             if (
               !prev ||
-              JSON.stringify(o.lines) !== JSON.stringify(prev.lines) ||
+              !sameInvoiceLines(o.lines, prev.lines) ||
               o.discount !== prev.discount ||
               o.date !== prev.date ||
               o.createdBy !== prev.createdBy ||

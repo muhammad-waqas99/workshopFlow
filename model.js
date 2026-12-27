@@ -229,12 +229,13 @@ export function priceLine(s, l, limited = false) {
   assertInput(s, "Choose an item from the catalog.");
   const cut = s.unit === "sheet" && l.cut === true;
   const area = cut || (s.unit === "sq ft" && !!l.dimensions);
-  const count = area ? l.count : l.qty;
+  const linear = s.unit === "running foot" && l.length != null;
+  const count = area || linear ? l.count : l.qty;
   assertInput(
     valid(count) && count > 0,
     "Enter a positive quantity for " + s.name + ".",
   );
-  if (area || ["piece", "sheet", "job"].includes(s.unit))
+  if (area || linear || ["piece", "sheet", "job"].includes(s.unit))
     assertInput(
       Number.isInteger(count),
       "Enter a whole number of pieces, sheets or jobs.",
@@ -246,6 +247,10 @@ export function priceLine(s, l, limited = false) {
       "Enter the width and length in feet.",
     );
     qty = round(count * l.width * l.length);
+  }
+  if (linear) {
+    assertInput(valid(l.length) && l.length > 0, "Enter length in feet.");
+    qty = round(l.length * count);
   }
   const external = s.type === "Material" && l.external === true;
   let stockQty = qty;
@@ -291,6 +296,10 @@ export function priceLine(s, l, limited = false) {
     external,
     cut,
     dimensions: area,
+    ...(linear ? { count, length: l.length, linear: true } : {}),
+    ...(s.unit === "sheet" && s.width && s.length
+      ? { sheetWidth: s.width, sheetLength: s.length }
+      : {}),
     ...(area ? { count, width: l.width, length: l.length } : {}),
     details: text(l.details),
     notes: text(l.notes),
@@ -379,7 +388,14 @@ export function createTicket(d, v, staffId = null) {
       v.confirmed === true && methods.includes(v.method),
       "Confirm that the payment was received.",
     );
-    o.payments.push({ date, amount, method: v.method, confirmed: true });
+    o.payments.push({
+      date,
+      amount,
+      method: v.method,
+      confirmed: true,
+      advance: !sale,
+      receipt: "R" + o.id + "-1",
+    });
   }
   assertInput(
     (sale && due(o) === 0) || c?.phone,
@@ -402,6 +418,7 @@ export function createTicket(d, v, staffId = null) {
     );
   return o;
 }
+export const directCost = (l) => l.jobCost ?? stockUse(l) * (l.cost || 0);
 export function summarize(d, start, end) {
   const inside = (date) => date >= start && date <= end;
   const orders = active(d).filter((o) => inside(o.date));
@@ -433,7 +450,7 @@ export function summarize(d, start, end) {
       net,
     );
   const lines = orders.flatMap((o) => o.lines);
-  const cost = sum(lines, (l) => l.jobCost ?? stockUse(l) * (l.cost || 0));
+  const cost = sum(lines, directCost);
   const outstanding =
     sum(
       active(d).filter((o) => o.date <= end),

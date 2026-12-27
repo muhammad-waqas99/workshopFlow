@@ -136,6 +136,15 @@ try {
   await click("accounts:Named");
   await click("account:13");
   await action("invoice:13:" + oid);
+  await action("amend:" + oid);
+  await fill("jobDetails0", "Edge trim");
+  await fill("jobCost0", "145");
+  await button();
+  await expectOpen(".statement");
+  assert.match(await p.locator(".internal").innerText(), /Rs 145/);
+  await p.emulateMedia({ media: "print" });
+  await p.pdf({ path: "tmp/invoice.pdf" });
+  await p.emulateMedia({ media: null });
   await action("pay:" + oid);
   await fill("amount", "400");
   await p.check("[name=confirm]");
