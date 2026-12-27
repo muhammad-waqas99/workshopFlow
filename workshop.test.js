@@ -491,3 +491,36 @@ test("two tills cannot sell the same last piece and a lost response can be retri
     open.payments.length,
   );
 });
+
+test("expired quotes can be revised and rejected without stock commitments, revenue or staff changes", () => {
+  const d = demo();
+  const q = createTicket(d, {
+    kind: "Quotation",
+    lines: [{ item: 9, qty: 1, rate: 8200 }],
+    due: day(),
+    discount: 0,
+  });
+  q.due = day(-1);
+  const before = JSON.stringify(summarize(d, day(), day()));
+  assert.throws(() =>
+    createTicket(d, { kind: "Order", quoteId: q.id, due: day() }),
+  );
+  const replacement = createTicket(d, {
+    kind: "Quotation",
+    revisionOf: q.id,
+    due: day(2),
+    lines: [{ item: 9, qty: 2, rate: 8200 }],
+    discount: 0,
+  });
+  assert.equal(q.status, "Revised");
+  assert.equal(q.lines[0].qty, 1);
+  assert.throws(() =>
+    createTicket(d, { kind: "Reject", id: replacement.id }, 1),
+  );
+  createTicket(d, { kind: "Reject", id: replacement.id });
+  assert.throws(() =>
+    createTicket(d, { kind: "Order", quoteId: replacement.id, due: day() }),
+  );
+  assert.equal(JSON.stringify(summarize(d, day(), day())), before);
+  assert.equal(available(d, d.stock[8]), 5);
+});

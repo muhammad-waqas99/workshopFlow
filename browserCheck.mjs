@@ -18,8 +18,10 @@ let p;
 try {
   p = await b.newPage({ viewport: { width: 1440, height: 970 } });
   p.on("pageerror", (e) => errors.push(e.message));
-  p.on("console", (m) => {
-    if (m.type() === "error") console.log(m.text());
+  const rejected = [];
+  p.on("response", (r) => {
+    if (r.status() >= 400)
+      rejected.push([new URL(r.url()).pathname, r.status()]);
   });
   p.setDefaultTimeout(7000);
   const click = (s) =>
@@ -262,6 +264,8 @@ try {
   await click("salary");
   await button();
   await expectOpen("#error:not(:empty)");
+  assert.match(await p.innerText("#error"), /already has a salary/);
+  assert.equal((await get()).payroll.length, 1);
   await close();
   await click("page:Reports");
   await p.selectOption("[name=reportType]", "Outstanding");
@@ -322,6 +326,7 @@ try {
   await expectOpen(".statement");
   assert.equal((await get()).orders.length, 1);
   assert.equal(await p.locator('dialog [data-action^="pay:"]').count(), 0);
+  assert.deepEqual(rejected, [["/api/payroll", 400]]);
   assert.deepEqual(errors, []);
   console.log(
     "Dashboard, checkout, quote, order, payment, statement, stock, payroll, export and mobile checks passed",

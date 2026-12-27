@@ -41,9 +41,7 @@ try {
   });
   const p = await ctx.newPage();
   p.on("pageerror", (e) => errors.push(e.message));
-  p.on("console", (m) => {
-    if (m.type() === "error") console.log(m.text());
-  });
+
   p.on("pageerror", (e) => console.log(e.message));
   p.setDefaultTimeout(5200);
   const locator = (s) => p.locator(s).first();
@@ -335,7 +333,65 @@ try {
     "Custom categories, service operations, product types, quick add, filters, multiple lines and archiving passed.",
   );
 
-  // more checks
+  const salesBefore = (await state()).orders.length;
+  await click("page:Quotations");
+  await click("newOrder:Quotation");
+  await act("add:4");
+  await submit();
+  await submit();
+  await p.waitForSelector('dialog [data-action="revise:1"]');
+  await act("shareQuote:1");
+  await fill("destination", "+1 202 555 0119");
+  assert.match(await field("message").inputValue(), /Pending approval/);
+  await close();
+  await act("revise:1");
+  await fill("qty", 2);
+  await submit();
+  await submit();
+  await p.waitForSelector('dialog [data-action="reject:2"]');
+  await act("reject:2");
+  await fill("reason", "Test only");
+  await submit();
+  await p.waitForSelector("dialog .internal");
+  const quotes = (await state()).quotes;
+  assert.equal(quotes[0].status, "Rejected");
+  assert.equal(quotes[1].status, "Revised");
+  assert.equal(quotes[1].lines[0].qty, 1);
+  assert.equal(quotes[0].lines[0].qty, 2);
+  assert.equal((await state()).orders.length, salesBefore);
+  await close();
+  await click("quoteFilter:History");
+  assert.match(await p.innerText("#view"), /Rejected/);
+  console.log(
+    "Manual quote review, revision and rejection retained history with no sales.",
+  );
+
+  await click("page:Dashboard");
+  await start();
+  await fill("amount", 100);
+  await p.check("#confirmed");
+  await p.route(
+    origin + "/api/ticket",
+    async (route) => {
+      const saved = await route.fetch();
+      assert.equal(saved.status(), 200);
+      await route.abort("failed");
+    },
+    { times: 1 },
+  );
+  await submit();
+  await p.waitForSelector("#error:not(:empty)");
+  assert.match(await p.innerText("#error"), /Retry/);
+  const posted = await state();
+  await submit();
+  await p.waitForSelector("dialog .statement");
+  const retried = await state();
+  assert.equal(retried.orders.length, salesBefore + 1);
+  assert.deepEqual(retried.orders[0], posted.orders[0]);
+  assert.equal(retried.orders[0].payments.length, 1);
+  console.log(
+    "Lost response simulated. Retry resolved to the same order with one payment.",
+  );
   assert.deepEqual(outbound, []);
   assert.deepEqual(errors, []);
 } finally {

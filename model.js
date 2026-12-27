@@ -312,6 +312,19 @@ export function priceLine(s, l, limited = false) {
   };
 }
 export function createTicket(d, v, staffId = null) {
+  if (v.kind === "Reject") {
+    const q = d.quotes.find((q) => q.id === v.id);
+    assertInput(
+      !staffId && q?.status === "Pending",
+      "Select a pending quotation.",
+    );
+    Object.assign(q, {
+      status: "Rejected",
+      rejectedOn: day(),
+      reason: text(v.reason),
+    });
+    return q;
+  }
   const quote = v.kind === "Quotation",
     sale = v.kind === "Sale";
   assertInput(
@@ -332,6 +345,14 @@ export function createTicket(d, v, staffId = null) {
     assertInput(
       q.lines.every((l) => !d.stock.some((s) => s.id === l.item && s.archived)),
       "An item was archived. Restore it before approving this quotation.",
+    );
+  const previous =
+    v.revisionOf && quote ? d.quotes.find((o) => o.id === v.revisionOf) : null;
+  if (quote && v.revisionOf)
+    assertInput(
+      previous?.status === "Pending" &&
+        (!previous.customer || v.customer === previous.customer),
+      "Revise a pending quote for the same customer.",
     );
   const source = q || v;
   assertInput(
@@ -385,6 +406,16 @@ export function createTicket(d, v, staffId = null) {
     "Discount must be within the subtotal.",
   );
   if (quote) {
+    if (previous) {
+      assertInput(
+        previous.customer === 0 || previous.customer === customer,
+        "Use the original customer.",
+      );
+      previous.status = "Revised";
+      previous.revisedOn = date;
+      previous.replacedBy = o.id;
+      o.revisionOf = previous.id;
+    }
     d.quotes.unshift(o);
     return o;
   }
@@ -413,6 +444,7 @@ export function createTicket(d, v, staffId = null) {
   );
   if (q) {
     q.status = "Converted";
+    q.approvedOn = date;
     q.orderId = o.id;
     o.quoteId = q.id;
   }

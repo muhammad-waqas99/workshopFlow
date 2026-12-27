@@ -1005,7 +1005,9 @@ const labelFor = (c) =>
   c.kind === "Sale"
     ? "Counter sale"
     : c.kind === "Quotation"
-      ? "New quotation"
+      ? c.revisionOf
+        ? "Revise quotation #" + c.revisionOf
+        : "New quotation"
       : c.quoteId
         ? "Approve quotation"
         : "New order";
@@ -1281,7 +1283,8 @@ function checkout() {
  <div class="fields">${quick ? "" : date("due", quote ? "Valid until" : "Pickup date", c.due)}${limited ? "" : field("discount", "Discount", c.discount, "number", c.quoteId ? "readonly" : "")}${optional("notes", "Short note", c.notes)}</div>
  <button class="primary wide">${quote ? "Review quotation" : quick ? "Review & pay" : c.quoteId ? "Review approval" : "Review order"} ${icon("arrow-right")}</button></div></form>`,
   );
-  if (c.quoteId) returnTo = () => actions.quote(c.quoteId);
+  if (c.quoteId || c.revisionOf)
+    returnTo = () => actions.quote(c.quoteId || c.revisionOf);
   const f = $("#cart");
   f.oninput = (e) => {
     if (e.target.id === "buyerSearch") {
@@ -1794,6 +1797,78 @@ Object.assign(actions, {
       },
       () => actions.account(id),
     ),
+  revise: (id) => {
+    const q = find("quotes", id);
+    if (!q || q.status !== "Pending") return;
+    if (
+      q.lines.some(
+        (l) => !find("stock", l.item) || find("stock", l.item).archived,
+      )
+    )
+      return fail("Restore archived items or start a new quotation.");
+    cart = {
+      kind: "Quotation",
+      revisionOf: q.id,
+      customer: q.customer || 0,
+      walkInName: q.walkInName,
+      fixed: !!q.customer,
+      named: !!q.customer,
+      lines: structuredClone(q.lines),
+      discount: q.discount,
+      notes: q.notes,
+      amount: 0,
+      due: q.due < day() ? day() : q.due,
+    };
+    checkout();
+  },
+  reject: (id) => {
+    show(
+      "Reject quotation #" + id,
+      '<form><p class="wide">This closes the estimate without creating an order or changing stock.</p>' +
+        optional("reason", "Reason") +
+        '<button class="primary">Confirm rejection</button></form>',
+    );
+    returnTo = () => actions.quote(id);
+    $("dialog form").onsubmit = (e) => {
+      e.preventDefault();
+      post(
+        "ticket",
+        {
+          rev,
+          ticket: { kind: "Reject", id: +id, reason: values(e.target).reason },
+        },
+        () => actions.quote(id),
+        "Quotation closed",
+      );
+    };
+  },
+  shareQuote: (id) => {
+    const q = find("quotes", id);
+    if (!q || q.status !== "Pending" || q.due < day()) return;
+    const who = q.customer
+      ? find("customers", q.customer)
+      : { name: q.walkInName || "Walk-in" };
+    if (!who) return fail("Check the linked customer first.");
+    const title = "Quotation #" + q.id;
+    shareReview(
+      who,
+      [
+        {
+          title,
+          message: [
+            data.name,
+            title,
+            who.name,
+            "Estimate " + money(total(q)),
+            "Valid until " + fmt(q.due),
+            "Pending approval",
+          ].join("\n"),
+        },
+      ],
+      () => actions.quote(id),
+      !q.customer,
+    );
+  },
   quoteFilter: (t) => {
     quoteTab = t;
     search = "";
@@ -1803,7 +1878,7 @@ Object.assign(actions, {
     const q = find("quotes", id);
     show(
       "Quotation #" + q.id,
-      `<p>${esc(data.name)} · ${customer(q)} · Valid until ${fmt(q.due)}</p><p>${esc(q.notes)}</p>${lineTable(q)}<p>Discount ${money(q.discount)}</p>${head("Estimate " + money(total(q)), badge(q.status))}<div class="tools">${btn("Print / Save PDF", "print", "printer")}${q.status === "Pending" && q.due >= day() ? btn("Review approval", "convert:" + id, "check", "primary") : ""}</div>`,
+      `<p>${esc(data.name)} · ${customer(q)} · Valid until ${fmt(q.due)}</p><p>${esc(q.notes)}</p>${lineTable(q)}<p>Discount ${money(q.discount)}</p>${head("Estimate " + money(total(q)), badge(q.status === "Pending" && q.due < day() ? "Expired" : q.status))}${q.revisionOf ? "<p>Revision of #" + q.revisionOf + "</p>" : ""}${q.replacedBy ? btn("View revision #" + q.replacedBy, "quote:" + q.replacedBy) : ""}${q.reason ? "<p class=internal>" + esc(q.reason) + "</p>" : ""}<div class="tools">${btn("Print / Save PDF", "print", "printer")}${q.status === "Pending" ? btn("Revise", "revise:" + id, "pencil") + btn("Reject", "reject:" + id) : ""}${q.status === "Pending" && q.due >= day() ? btn("WhatsApp", "shareQuote:" + id, "message-circle") + btn("Review approval", "convert:" + id, "check", "primary") : ""}</div>`,
     );
   },
   print: () => window.print(),
@@ -1883,6 +1958,12 @@ Object.assign(pages, {
             "quoteFilter:Approved",
             "",
             quoteTab === "Approved" ? "primary" : "",
+          ) +
+          btn(
+            "History",
+            "quoteFilter:History",
+            "",
+            quoteTab === "History" ? "primary" : "",
           ),
         [
           "Quotation",
@@ -1898,7 +1979,10 @@ Object.assign(pages, {
             (o) =>
               (quoteTab === "Pending"
                 ? o.status === "Pending"
-                : o.status !== "Pending") && match(o.id, customer(o), items(o)),
+                : quoteTab === "Approved"
+                  ? o.status === "Converted"
+                  : !["Pending", "Converted"].includes(o.status)) &&
+              match(o.id, customer(o), items(o)),
           )
           .map((o) => [
             btn("#" + o.id, "quote:" + o.id, "", "link"),
@@ -2663,7 +2747,13 @@ actions.download = () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 500);
 };
 import { recipientNumber, chatLink } from "./sharing.js";
-function shareReview(contact, documents, back, walkIn = false) {
+function shareReview(
+  contact,
+  documents,
+  back,
+  walkIn = false,
+  contactChanged = false,
+) {
   if (limited || !contact || !contact.name)
     return fail("Open a valid contact first.");
   const original = modal.cloneNode(true);
@@ -2683,6 +2773,7 @@ function shareReview(contact, documents, back, walkIn = false) {
      : ""
  }
  ${field("destination", "WhatsApp number", saved, "tel", 'autocomplete="off"')}
+ ${contactChanged ? '<p class="wide">The saved contact has changed since billing. Check the current recipient against the original PDF.</p>' : ""}
  <label class="wide">Message preview<textarea rows="8" readonly name="message"></textarea></label>
  <div class="wide shareGuide">${icon("paperclip", 18)}<p>WhatsApp opens a text draft. To include a file, save the PDF, attach it in WhatsApp and review before pressing Send. The app cannot check who owns the number.</p></div>
  <div class="wide tools">${btn("Print / Save PDF", "print", "printer")}${btn("Copy text", "copyMessage", "copy")}</div>
@@ -2804,5 +2895,8 @@ actions.shareOrder = (id) => {
     ],
     () => actions.order(id, back),
     !o.customer,
+    !!o.customer &&
+      !!o.customerName &&
+      (o.customerName !== person.name || o.customerPhone !== person.phone),
   );
 };
