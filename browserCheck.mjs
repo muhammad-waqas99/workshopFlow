@@ -262,6 +262,12 @@ try {
   await expectOpen("#error:not(:empty)");
   await close();
   await click("page:Reports");
+  await p.selectOption("[name=reportType]", "Outstanding");
+  assert.match(await p.locator("#view").innerText(), /Invoice #/);
+  await p.selectOption("[name=reportType]", "Collections");
+  assert.match(await p.locator("#view").innerText(), /RC-/);
+  await p.selectOption("[name=reportType]", "Profit & loss");
+  assert.match(await p.locator("#view").innerText(), /Payroll expense/);
   const download = p.waitForEvent("download");
   await click("download");
   await download;

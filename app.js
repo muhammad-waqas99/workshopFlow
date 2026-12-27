@@ -458,6 +458,10 @@ Object.assign(actions, {
         ),
     );
   },
+  balances: () => {
+    modal.close();
+    actions.drill("Outstanding");
+  },
   drill: (k) => {
     if (k === "debt") {
       show(
@@ -466,7 +470,10 @@ Object.assign(actions, {
           active(data).filter((o) => due(o) > 0),
           true,
         ) +
-          head("Opening balances remaining") +
+          head(
+            "Opening balances remaining",
+            btn("Open report", "balances", "file-text", "link"),
+          ) +
           table(
             ["Customer", "Amount"],
             data.customers
@@ -2146,8 +2153,26 @@ function report() {
       ],
       1,
     ],
+    Outstanding: [
+      ["As of", "Customer", "Source", "Balance"],
+      m.balances.map((b) => [
+        to || day(),
+        customer(b),
+        b.id ? "Invoice #" + b.id : "Opening balance",
+        b.amount,
+      ]),
+      3,
+    ],
     Sales: [
-      ["Date", "Order", "Customer", "Items", "Net", "Paid", "Outstanding"],
+      [
+        "Date",
+        "Order",
+        "Customer",
+        "Items",
+        "Net",
+        "Paid now",
+        "Outstanding now",
+      ],
       orders
         .filter((o) => inside(o.date))
         .map((o) => [
@@ -2163,18 +2188,16 @@ function report() {
     ],
     Collections: [
       ["Date", "Customer", "Method", "Amount", "Receipt", "Allocation"],
-      summarize(data, from || day(1 - period), to || day()).receipts.map(
-        (p) => [
-          p.date,
-          customer(p),
-          esc(p.method || "Cash"),
-          p.amount,
-          esc(p.receipt || "—"),
-          p.order
-            ? (p.advance ? "Advance · #" : "Invoice #") + p.order
-            : "Opening balance",
-        ],
-      ),
+      m.receipts.map((p) => [
+        p.date,
+        customer(p),
+        esc(p.method || "Cash"),
+        p.amount,
+        esc(p.receipt || "—"),
+        p.order
+          ? (p.advance ? "Advance · #" : "Invoice #") + p.order
+          : "Opening balance",
+      ]),
       3,
     ],
     Expenses: [
@@ -2236,18 +2259,21 @@ pages.Reports = [
   () => {
     const reports = report(),
       [cols, rows, index] = reports[reportType];
-    return `<section class="card list"><div class="row"><div class="tools">${options("reportType", "Report", Object.keys(reports), reportType)}${date("from", "From", from || day(1 - period))}${date("to", "To", to || day())}</div><div class="tools">${btn("CSV", "download", "download")}${btn("Print / PDF", "print", "printer")}</div></div>${head(reportType + " · " + money(sum(rows, (r) => r[index])))}${table(cols, rows)}</section>`;
+    return `<section class="card list"><div class="row"><div class="tools">${options("reportType", "Report", Object.keys(reports), reportType)}${reportType === "Outstanding" ? "" : date("from", "From", from || day(1 - period))}${date("to", reportType === "Outstanding" ? "As of" : "To", to || day())}</div><div class="tools">${btn("CSV", "download", "download")}${btn("Print / PDF", "print", "printer")}</div></div>${head(reportType + " · " + money(sum(rows, (r) => r[index])))}${table(cols, rows)}</section>`;
   },
 ];
 document.addEventListener("change", (e) => {
   if (page !== "Reports" || !e.target.closest("#view")) return;
-  if ($("[name=from]").value > $("[name=to]").value) {
+  if (
+    $("[name=from]")?.value > $("[name=to]").value &&
+    $("[name=reportType]").value !== "Outstanding"
+  ) {
     render();
     fail("Start date must be on or before the end date.");
     return;
   }
   reportType = $("[name=reportType]").value;
-  from = $("[name=from]").value;
+  from = $("[name=from]")?.value || $("[name=to]").value;
   to = $("[name=to]").value;
   render();
 });

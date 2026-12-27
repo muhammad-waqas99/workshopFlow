@@ -419,6 +419,29 @@ export function createTicket(d, v, staffId = null) {
   return o;
 }
 export const directCost = (l) => l.jobCost ?? stockUse(l) * (l.cost || 0);
+export function openBalances(d, end) {
+  const paidThrough = (payments) =>
+    sum(
+      (payments || []).filter((p) => confirmed(p) && p.date <= end),
+      (p) => p.amount,
+    );
+  return [
+    ...active(d)
+      .filter((o) => o.date <= end)
+      .map((o) => ({
+        customer: o.customer,
+        walkInName: o.walkInName,
+        id: o.id,
+        amount: round(total(o) - paidThrough(o.payments)),
+      })),
+    ...d.customers
+      .filter((c) => !c.openingDate || c.openingDate <= end)
+      .map((c) => ({
+        customer: c.id,
+        amount: round((c.opening || 0) - paidThrough(c.recoveries)),
+      })),
+  ].filter((row) => row.amount);
+}
 export function summarize(d, start, end) {
   const inside = (date) => date >= start && date <= end;
   const orders = active(d).filter((o) => inside(o.date));
@@ -451,28 +474,12 @@ export function summarize(d, start, end) {
     );
   const lines = orders.flatMap((o) => o.lines);
   const cost = sum(lines, directCost);
-  const outstanding =
-    sum(
-      active(d).filter((o) => o.date <= end),
-      (o) =>
-        total(o) -
-        sum(
-          o.payments.filter((p) => confirmed(p) && p.date <= end),
-          (p) => p.amount,
-        ),
-    ) +
-    sum(
-      d.customers,
-      (c) =>
-        c.opening -
-        sum(
-          (c.recoveries || []).filter((p) => confirmed(p) && p.date <= end),
-          (p) => p.amount,
-        ),
-    );
+  const balances = openBalances(d, end);
+  const outstanding = sum(balances, (row) => row.amount);
   return {
     orders,
     receipts,
+    balances,
     sales,
     collections,
     expenses,

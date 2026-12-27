@@ -265,3 +265,26 @@ test("running length uses pieces and measured feet, sheet pricing uses the saved
     0.5,
   );
 });
+
+test("outstanding at a period end ignores later receipts and cancelled invoices", () => {
+  const d = empty("Test");
+  d.customers.push({
+    id: 2,
+    name: "A",
+    opening: 300,
+    recoveries: [{ amount: 150, confirmed: true, date: day() }],
+  });
+  const row = {
+    id: 1,
+    customer: 2,
+    status: "Queued",
+    date: day(-1),
+    lines: [{ qty: 1, rate: 800 }],
+    discount: 50,
+    payments: [{ amount: 500, confirmed: true, date: day() }],
+  };
+  d.orders.push(row, { ...row, id: 2, status: "Cancelled" });
+  assert.equal(summarize(d, day(-1), day(-1)).outstanding, 1050);
+  assert.equal(summarize(d, day(), day()).outstanding, 400);
+  assert.equal(summarize(d, day(), day()).collections, 650);
+});
