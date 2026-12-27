@@ -102,6 +102,7 @@ const files = {
   "/": "index.html",
   "/app.js": "app.js",
   "/model.js": "model.js",
+  "/sharing.js": "sharing.js",
   "/style.css": "style.css",
   "/icons.js": "node_modules/lucide/dist/umd/lucide.min.js",
   "/font.woff2":

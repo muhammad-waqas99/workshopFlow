@@ -1617,3 +1617,55 @@ dialog:has(.statement) .statement .row h2 {
     }
   }
 }
+
+#reviewShare textarea {
+  font: inherit;
+  line-height: 1.45;
+  resize: vertical;
+  color: #172031;
+  background: #f8faff;
+}
+#reviewShare .recipient,
+.shareGuide {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.recipient span {
+  background: #eaf0ff;
+  color: #254ee5;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  flex: none;
+}
+.recipient small {
+  display: block;
+  margin-top: 4px;
+}
+.recipient div {
+  overflow-wrap: anywhere;
+}
+.shareGuide p {
+  font-size: 13px;
+  line-height: 1.45;
+}
+#reviewShare .tools {
+  gap: 8px;
+}
+#reviewShare .check {
+  cursor: pointer;
+}
+#reviewShare:has([name="destination"]):not(:has([name="documentKind"]))
+  label:has([name="destination"]) {
+  grid-column: 1/-1;
+}
+dialog:has(#reviewShare) #error {
+  height: 3.6rem;
+  padding: 8px 10px;
+  position: static;
+  overflow: auto;
+  font-size: 13px;
+}

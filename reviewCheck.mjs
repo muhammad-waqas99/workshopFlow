@@ -141,6 +141,45 @@ try {
     "Stable review at four widths. Invalid, unconfirmed and changed payments blocked.",
   );
   await p.setViewportSize({ width: 1366, height: 900 });
+  await start();
+  await submit();
+  await p.waitForSelector(".statement");
+  const order = (await state()).orders[0];
+  await act("shareOrder:" + order.id);
+  assert.match(await field("message").inputValue(), /Invoice #/);
+  assert.ok(await locator("#reviewShare button.primary").isDisabled());
+  await fill("destination", "+1 202 555 0122");
+  await field("checkedRecipient").check();
+  assert.ok(await locator("#reviewShare button.primary").isDisabled());
+  assert.match(await p.innerText("#error"), /match/);
+  await fill("destination", "bad");
+  assert.ok(await locator("#reviewShare button.primary").isDisabled());
+  await fill("destination", "+1 202 555 0106");
+  await field("checkedRecipient").check();
+  await select("documentKind", "1");
+  assert.equal(await field("checkedRecipient").isChecked(), false);
+  assert.match(await field("message").inputValue(), /Order #/);
+  await print("orderReview");
+  assert.deepEqual(await p.evaluate(() => window.reviewedLinks), []);
+  await select("documentKind", "0");
+  await capture("whatsApp");
+  await print("invoiceReview");
+  await field("checkedRecipient").check();
+  await submit();
+  const links = await p.evaluate(() => window.reviewedLinks);
+  assert.equal(links.length, 1);
+  const link = new URL(links[0][0]);
+  assert.equal(link.origin, "https://wa.me");
+  assert.equal(link.pathname, "/12025550106");
+  assert.match(link.searchParams.get("text"), /Outstanding Rs 450/);
+  assert.doesNotMatch(link.searchParams.get("text"), /cost|margin/i);
+  await close();
+  await p.waitForSelector(".statement");
+  await close();
+  console.log(
+    "Recipient, document selection, manual draft and print fallback verified without WhatsApp traffic.",
+  );
+
   // more checks
   assert.deepEqual(outbound, []);
   assert.deepEqual(errors, []);

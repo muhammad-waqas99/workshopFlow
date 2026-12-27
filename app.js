@@ -517,7 +517,8 @@ window.addEventListener("beforeprint", () => {
   document.getElementById("printDocument")?.remove();
   const paper = document.createElement("div");
   paper.id = "printDocument";
-  for (const el of modal.children) paper.append(el.cloneNode(true));
+  for (const el of ($("#sharePaper")?.content || modal).children)
+    paper.append(el.cloneNode(true));
   for (const el of paper.querySelectorAll("button, .tools, #error, .internal"))
     el.remove();
   document.body.append(paper);
@@ -1569,7 +1570,7 @@ Object.assign(actions, {
     show(
       "Invoice #" + id,
       `<div class="statement"><h3>${esc(data.name)}</h3><p>${customer(o)} · ${esc(find("customers", o.customer)?.phone)} · ${o.kind === "Sale" ? "Counter sale" : "Due " + fmt(o.due)}</p>${details(o)}${limited || o.status === "Cancelled" ? "" : `<p class="internal">Admin only · Direct cost ${money(sum(o.lines, directCost))} · Margin ${money(round(total(o) - sum(o.lines, directCost)))}</p>`}
- <div class="tools">${btn("Print / Save PDF", "print", "printer")}${limited ? "" : btn("Edit details", "amend:" + id, "pencil") + (!["Delivered", "Cancelled"].includes(o.status) ? btn("Update job", "job:" + id) : "") + (due(o) > 0 && o.status !== "Cancelled" ? btn("Receive payment", "pay:" + id, "plus", "primary") : "")}</div></div>`,
+ <div class="tools">${btn("Print / Save PDF", "print", "printer")}${limited || o.status === "Cancelled" ? "" : btn("WhatsApp", "shareOrder:" + id, "message-circle")}${limited ? "" : btn("Edit details", "amend:" + id, "pencil") + (!["Delivered", "Cancelled"].includes(o.status) ? btn("Update job", "job:" + id) : "") + (due(o) > 0 && o.status !== "Cancelled" ? btn("Receive payment", "pay:" + id, "plus", "primary") : "")}</div></div>`,
     );
     returnTo = back;
   },
@@ -2330,4 +2331,148 @@ actions.download = () => {
   a.download = reportType + ".csv";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 500);
+};
+import { recipientNumber, chatLink } from "./sharing.js";
+function shareReview(contact, documents, back, walkIn = false) {
+  if (limited || !contact || !contact.name)
+    return fail("Open a valid contact first.");
+  const original = modal.cloneNode(true);
+  const customerName = contact.name;
+  const saved = contact.phone || "";
+  show(
+    "Review WhatsApp message",
+    `<form id="reviewShare">
+ <div class="wide recipient"><span>${icon("user-round", 20)}</span><div><b>${esc(customerName)}</b><small>${saved ? "Saved phone · " + esc(saved) : walkIn ? "Walk-in · one-time number" : "No saved phone. Edit this contact before sharing."}</small></div></div>
+ ${
+   documents.length > 1
+     ? options(
+         "documentKind",
+         "Document",
+         documents.map((doc, i) => [i, doc.title]),
+       )
+     : ""
+ }
+ ${field("destination", "WhatsApp number", saved, "tel", 'autocomplete="off"')}
+ <label class="wide">Message preview<textarea rows="8" readonly name="message"></textarea></label>
+ <div class="wide shareGuide">${icon("paperclip", 18)}<p>WhatsApp opens a text draft. To include a file, save the PDF, attach it in WhatsApp and review before pressing Send. The app cannot check who owns the number.</p></div>
+ <div class="wide tools">${btn("Print / Save PDF", "print", "printer")}${btn("Copy text", "copyMessage", "copy")}</div>
+ <label class="check wide"><input type="checkbox" name="checkedRecipient">I checked this recipient, country code and message</label>
+ <button class="primary" disabled>${icon("message-circle", 17)} Open WhatsApp draft</button>
+ </form><template id="sharePaper"></template>`,
+  );
+  returnTo = back;
+  const form = $("#reviewShare"),
+    f = form.elements;
+  form.querySelector("label:has([name=message])").before($("#error"));
+  $("#error").classList.add("wide");
+  const selected = () => documents[+(f.documentKind?.value || 0)];
+  function validate() {
+    const button = form.querySelector("button.primary");
+    button.disabled = true;
+    try {
+      const digits = recipientNumber(saved, f.destination.value, walkIn);
+      const link = chatLink(digits, selected().message);
+      $("#error").textContent = "";
+      button.disabled = !f.checkedRecipient.checked;
+      return link;
+    } catch (e) {
+      $("#error").textContent = e.message;
+    }
+  }
+  function refresh() {
+    const doc = selected();
+    f.message.value = doc.message;
+    f.checkedRecipient.checked = false;
+    const paper = $("#sharePaper").content;
+    paper.replaceChildren();
+    if (doc.print) {
+      const section = document.createElement("section");
+      section.innerHTML = doc.print;
+      paper.append(section);
+    } else
+      for (const child of original.children)
+        paper.append(child.cloneNode(true));
+    validate();
+  }
+  refresh();
+  f.documentKind?.addEventListener("change", refresh);
+  f.destination.oninput = () => {
+    f.checkedRecipient.checked = false;
+    validate();
+  };
+  f.checkedRecipient.onchange = validate;
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const link = validate();
+    if (!link || !f.checkedRecipient.checked || limited || !e.submitter) return;
+    f.checkedRecipient.checked = false;
+    validate();
+    window.open(link, "_blank", "noopener,noreferrer");
+  };
+}
+actions.copyMessage = async () => {
+  const box = $("#reviewShare [name=message]");
+  if (!box || limited) return;
+  try {
+    await navigator.clipboard.writeText(box.value);
+    toast("Text copied. Review the recipient before sharing.");
+  } catch {
+    box.select();
+    fail("Copy the selected message manually.");
+  }
+};
+actions.shareOrder = (id) => {
+  const o = find("orders", id),
+    back = returnTo;
+  if (!o || o.status === "Cancelled" || limited) return;
+  const person = o.customer
+    ? find("customers", o.customer)
+    : { name: o.walkInName || "Walk-in" };
+  if (!person) return fail("The linked customer is missing.");
+  const short = o.lines
+    .slice(0, 4)
+    .map((l) => l.name + " × " + l.qty + " " + l.unit);
+  if (o.lines.length > 4)
+    short.push("+" + (o.lines.length - 4) + " more items");
+  const invoice = [
+    data.name,
+    "Invoice #" + o.id + " · " + fmt(o.date),
+    person.name,
+    ...short,
+    "Net " + money(total(o)),
+    "Received " + money(paid(o)),
+    "Outstanding " + money(due(o)),
+  ].join("\n");
+  const heading = "Order #" + o.id;
+  const status =
+    o.status +
+    (o.kind === "Sale" ? " · Counter sale" : " · Pickup " + fmt(o.due));
+  const message = [
+    data.name,
+    heading,
+    person.name,
+    status,
+    ...short,
+    "Total " + money(total(o)),
+  ].join("\n");
+  const orderPaper =
+    head(heading) +
+    "<p>" +
+    esc(data.name) +
+    " · " +
+    esc(person.name) +
+    "</p><p>" +
+    esc(status) +
+    "</p>" +
+    lineTable(o) +
+    head("Total " + money(total(o)));
+  shareReview(
+    person,
+    [
+      { title: "Invoice #" + id, message: invoice },
+      { title: heading, message, print: orderPaper },
+    ],
+    () => actions.order(id, back),
+    !o.customer,
+  );
 };
