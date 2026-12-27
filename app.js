@@ -90,6 +90,7 @@ async function post(path, body, after, msg) {
   }
 }
 document.addEventListener("input", () => {
+  if ($("#reviewShare")) return;
   const e = $("#error");
   if (e?.textContent && !$(".review [aria-invalid=true]")) e.textContent = "";
   if ($("#toast").classList.contains("issue")) dismissToast();
@@ -119,7 +120,15 @@ document.addEventListener(
   },
   true,
 );
+let pendingWrite;
 async function api(path, body) {
+  const posting = ["save", "ticket", "payroll"].includes(path);
+  if (posting) {
+    const payload = JSON.stringify([actor, path, body]);
+    if (pendingWrite?.payload !== payload)
+      pendingWrite = { payload, id: crypto.randomUUID() };
+    body = { ...body, requestId: pendingWrite.id };
+  }
   const r = await fetch(
     "/api/" + path,
     body
@@ -131,6 +140,7 @@ async function api(path, body) {
       : {},
   );
   const result = await r.json();
+  pendingWrite = null;
   if (!r.ok) throw Error(result);
   actor = result?.actor;
   limited = result?.role === "staff";
@@ -209,7 +219,11 @@ const find = (k, id) =>
   );
 const name = (k, id) => esc(find(k, id)?.name || "Walk-in");
 const customer = (o) =>
-  o.customer ? name("customers", o.customer) : esc(o.walkInName || "Walk-in");
+  o.customer
+    ? o.customerName
+      ? esc(o.customerName)
+      : name("customers", o.customer)
+    : esc(o.walkInName || "Walk-in");
 const items = (o) => o.lines.map((l) => esc(l.name)).join(", ");
 const badge = (s) =>
   `<span class="badge b${statuses.indexOf(s)}">${esc(s)}</span>`;
@@ -549,7 +563,7 @@ function show(title, content) {
 }
 function fail(message) {
   if (message === "Failed to fetch")
-    message = "Connection lost. Check the server and retry.";
+    message = "Connection lost. Retry the same form to check your save.";
   if (modal.open && $("#error")) $("#error").textContent = message;
   if (!modal.open || !$(".review")) toast(message, true);
 }
@@ -1711,7 +1725,7 @@ Object.assign(actions, {
     const o = find("orders", id);
     show(
       "Invoice #" + id,
-      `<div class="statement"><h3>${esc(data.name)}</h3><p>${customer(o)} · ${esc(find("customers", o.customer)?.phone)} · ${o.kind === "Sale" ? "Counter sale" : "Due " + fmt(o.due)}</p>${details(o)}${limited || o.status === "Cancelled" ? "" : `<p class="internal">Admin only · Direct cost ${money(sum(o.lines, directCost))} · Margin ${money(round(total(o) - sum(o.lines, directCost)))}</p>`}
+      `<div class="statement"><h3>${esc(data.name)}</h3><p>${customer(o)} · ${esc(o.customerPhone ?? find("customers", o.customer)?.phone)} · ${o.kind === "Sale" ? "Counter sale" : "Due " + fmt(o.due)}</p>${details(o)}${limited || o.status === "Cancelled" ? "" : `<p class="internal">Admin only · Direct cost ${money(sum(o.lines, directCost))} · Margin ${money(round(total(o) - sum(o.lines, directCost)))}</p>`}
  <div class="tools">${btn("Print / Save PDF", "print", "printer")}${limited || o.status === "Cancelled" ? "" : btn("WhatsApp", "shareOrder:" + id, "message-circle")}${limited ? "" : btn("Edit details", "amend:" + id, "pencil") + (!["Delivered", "Cancelled"].includes(o.status) ? btn("Update job", "job:" + id) : "") + (due(o) > 0 && o.status !== "Cancelled" ? btn("Receive payment", "pay:" + id, "plus", "primary") : "")}</div></div>`,
     );
     returnTo = back;

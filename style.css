@@ -1710,3 +1710,35 @@ dialog:has(#reviewShare) #error {
     grid-template-columns: 1fr;
   }
 }
+
+@media print {
+  @page {
+    margin: 14mm;
+  }
+  #printDocument > .row:first-child,
+  #printDocument > section > .row:first-child {
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+    border-bottom: 2px solid #2345ba;
+  }
+  #printDocument .scroll {
+    margin: 12px 0;
+  }
+  #printDocument th {
+    font-weight: 650;
+    color: #172031;
+  }
+  #printDocument .summary span {
+    border: 1px solid #d6ddec;
+  }
+  #printDocument .document p {
+    line-height: 1.45;
+  }
+  #printDocument .summary b {
+    font-size: 12pt;
+  }
+  #printDocument th:empty,
+  #printDocument td:empty:last-child {
+    display: none;
+  }
+}

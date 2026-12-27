@@ -1,5 +1,10 @@
 import { createServer } from "node:http";
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  randomBytes,
+  scryptSync,
+  timingSafeEqual,
+} from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -23,6 +28,29 @@ CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,ownerId INTEGER,expir
 db.exec(
   "CREATE TABLE IF NOT EXISTS staffAccess(ownerId INTEGER,staffId INTEGER,email TEXT UNIQUE,salt TEXT,hash TEXT,PRIMARY KEY(ownerId,staffId)); CREATE TABLE IF NOT EXISTS limitedSessions(token TEXT PRIMARY KEY,staffId INTEGER)",
 );
+// Receipt holds only a fingerprint for the latest successful workspace revision.
+db.exec(
+  "CREATE TABLE IF NOT EXISTS lastWrite(ownerId INTEGER PRIMARY KEY, revision INTEGER, fingerprint TEXT)",
+);
+function saveRevision(user, prevRev, d, fingerprint) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const updated = db
+      .prepare("UPDATE owners SET data=?,rev=rev+1 WHERE id=? AND rev=?")
+      .run(JSON.stringify(d), user.id, prevRev);
+    if (updated.changes)
+      db.prepare("INSERT OR REPLACE INTO lastWrite VALUES(?,?,?)").run(
+        user.id,
+        prevRev + 1,
+        fingerprint,
+      );
+    db.exec("COMMIT");
+    return updated.changes;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
 const identity = (user) => user.id + "/" + (user.staffId || "admin");
 const validReceipt = (p) =>
   p.confirmed === true &&
@@ -269,6 +297,8 @@ createServer(async (req, res) => {
             token +
             "; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400",
         );
+      } else if (path === "/api/access" && user?.staffId) {
+        return reply(403, "Only admins can manage access.");
       } else if (path === "/api/access" && user && !user.staffId) {
         const staffId = +body.staffId;
         if (!JSON.parse(user.data).staff.some((s) => s.id === staffId))
@@ -321,98 +351,119 @@ createServer(async (req, res) => {
       ) {
         if (user.staffId && path !== "/api/ticket")
           return reply(403, "Only admins can change workshop records.");
-        const old = JSON.parse(user.data);
-        let d = body.data;
-        if (path === "/api/payroll") {
-          d = old;
-          try {
-            postPayroll(d, body.entry);
-          } catch (e) {
-            return reply(400, e.message);
-          }
-        } else if (path === "/api/ticket") {
-          d = old;
-          try {
-            createTicket(d, body.ticket, user.staffId);
-          } catch (e) {
-            return reply(400, e.message);
-          }
+        const fingerprint =
+          typeof body.requestId === "string" && body.requestId.length >= 16
+            ? createHash("sha256")
+                .update(JSON.stringify([identity(user), path, body]))
+                .digest("hex")
+            : null;
+        if (body.rev !== user.rev) {
+          const last = db
+            .prepare(
+              "SELECT fingerprint FROM lastWrite WHERE ownerId=? AND revision=?",
+            )
+            .get(user.id, user.rev);
+          if (!fingerprint || last?.fingerprint !== fingerprint)
+            return reply(
+              409,
+              "Workshop records changed. Reload and review before saving again.",
+            );
+          // A lost response can be retried without posting twice.
         } else {
-          if (
-            JSON.stringify(d?.payroll) !== JSON.stringify(old.payroll) ||
-            JSON.stringify(d?.advances) !== JSON.stringify(old.advances)
-          )
-            return reply(400, "Record salary and advances through Payroll.");
-          try {
-            validateCatalog(old, d);
-          } catch (e) {
-            return reply(400, e.message);
-          }
-          const originals = new Map(old.orders.map((o) => [o.id, o]));
-          if (
-            !Array.isArray(d?.orders) ||
-            d.orders.length !== old.orders.length ||
-            new Set(d.orders.map((o) => o.id)).size !== old.orders.length ||
-            JSON.stringify(d.quotes) !== JSON.stringify(old.quotes)
-          )
-            return reply(400, "Create orders and quotations through checkout.");
-          for (const o of d.orders) {
-            const prev = originals.get(o.id);
+          const old = JSON.parse(user.data);
+          let d = body.data;
+          if (path === "/api/payroll") {
+            d = old;
+            try {
+              postPayroll(d, body.entry);
+            } catch (e) {
+              return reply(400, e.message);
+            }
+          } else if (path === "/api/ticket") {
+            d = old;
+            try {
+              createTicket(d, body.ticket, user.staffId);
+            } catch (e) {
+              return reply(400, e.message);
+            }
+          } else {
             if (
-              !prev ||
-              !sameInvoiceLines(o.lines, prev.lines) ||
-              o.discount !== prev.discount ||
-              o.date !== prev.date ||
-              o.createdBy !== prev.createdBy ||
-              (o.status === "Cancelled" && paid(o) > 0) ||
-              o.customer !== prev.customer ||
-              o.payments.length < prev.payments.length ||
-              o.payments.some((p, i) =>
-                i < prev.payments.length
-                  ? JSON.stringify(p) !== JSON.stringify(prev.payments[i])
-                  : !validReceipt(p) ||
-                    due(o) < 0 ||
-                    o.status === "Cancelled" ||
-                    p.date < o.date,
-              )
+              JSON.stringify(d?.payroll) !== JSON.stringify(old.payroll) ||
+              JSON.stringify(d?.advances) !== JSON.stringify(old.advances)
+            )
+              return reply(400, "Record salary and advances through Payroll.");
+            try {
+              validateCatalog(old, d);
+            } catch (e) {
+              return reply(400, e.message);
+            }
+            const originals = new Map(old.orders.map((o) => [o.id, o]));
+            if (
+              !Array.isArray(d?.orders) ||
+              d.orders.length !== old.orders.length ||
+              new Set(d.orders.map((o) => o.id)).size !== old.orders.length ||
+              JSON.stringify(d.quotes) !== JSON.stringify(old.quotes)
             )
               return reply(
                 400,
-                "Existing invoice details are locked. Confirm new receipts first.",
+                "Create orders and quotations through checkout.",
               );
+            for (const o of d.orders) {
+              const prev = originals.get(o.id);
+              if (
+                !prev ||
+                !sameInvoiceLines(o.lines, prev.lines) ||
+                o.discount !== prev.discount ||
+                o.date !== prev.date ||
+                o.createdBy !== prev.createdBy ||
+                (o.status === "Cancelled" && paid(o) > 0) ||
+                o.customerName !== prev.customerName ||
+                o.customerPhone !== prev.customerPhone ||
+                o.customer !== prev.customer ||
+                o.payments.length < prev.payments.length ||
+                o.payments.some((p, i) =>
+                  i < prev.payments.length
+                    ? JSON.stringify(p) !== JSON.stringify(prev.payments[i])
+                    : !validReceipt(p) ||
+                      due(o) < 0 ||
+                      o.status === "Cancelled" ||
+                      p.date < o.date,
+                )
+              )
+                return reply(
+                  400,
+                  "Existing invoice details are locked. Confirm new receipts first.",
+                );
+            }
+            for (const c of d.customers) {
+              const prev = old.customers.find((x) => x.id === c.id);
+              const before = prev?.recoveries || [],
+                after = c.recoveries || [];
+              if (
+                after.length < before.length ||
+                after.some((p, i) =>
+                  i < before.length
+                    ? JSON.stringify(p) !== JSON.stringify(before[i])
+                    : !validReceipt(p),
+                ) ||
+                sum(after.filter(confirmed), (p) => p.amount) > (c.opening || 0)
+              )
+                return reply(400, "Confirm the receipt first.");
+            }
           }
-          for (const c of d.customers) {
-            const prev = old.customers.find((x) => x.id === c.id);
-            const before = prev?.recoveries || [],
-              after = c.recoveries || [];
-            if (
-              after.length < before.length ||
-              after.some((p, i) =>
-                i < before.length
-                  ? JSON.stringify(p) !== JSON.stringify(before[i])
-                  : !validReceipt(p),
-              ) ||
-              sum(after.filter(confirmed), (p) => p.amount) > (c.opening || 0)
+          if (
+            !d?.name?.trim() ||
+            !Object.keys(empty("")).every(
+              (k) => k === "name" || Array.isArray(d[k]),
             )
-              return reply(400, "Confirm the receipt first.");
-          }
-        }
-        if (
-          !d?.name?.trim() ||
-          !Object.keys(empty("")).every(
-            (k) => k === "name" || Array.isArray(d[k]),
           )
-        )
-          return reply(400, "Invalid workshop data.");
-        if (
-          !db
-            .prepare("UPDATE owners SET data=?,rev=rev+1 WHERE id=? AND rev=?")
-            .run(JSON.stringify(d), user.id, body.rev).changes
-        )
-          return reply(
-            409,
-            "Data changed in another tab. Reload before saving.",
-          );
+            return reply(400, "Invalid workshop data.");
+          if (!saveRevision(user, body.rev, d, fingerprint))
+            return reply(
+              409,
+              "Data changed in another tab. Reload before saving.",
+            );
+        }
       } else return reply(401, "Sign in again to continue.");
       user = current();
     }

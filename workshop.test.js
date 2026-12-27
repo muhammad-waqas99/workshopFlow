@@ -255,6 +255,8 @@ test("staff access can only submit jobs, cannot see costs or change receipts and
   assert.deepEqual((await session(s)).data.advances, []);
   assert.equal((await session(a)).data.advances.length, 1);
 
+  admin.rev = (await session(a)).rev;
+  admin.data.advances = (await session(a)).data.advances;
   admin.data.orders[0].payments.push({
     date: day(),
     amount: 55,
@@ -418,4 +420,74 @@ test("stock types and labels validate against existing units, preserve identity 
   );
   d.stock.pop();
   assert.throws(() => validateCatalog(snapshot, d));
+});
+
+test("two tills cannot sell the same last piece and a lost response can be retried exactly once", async (t) => {
+  const port = 35500 + Math.floor(Math.random() * 1000);
+  const origin = "http://127.0.0.1:" + port;
+  const proc = spawn(process.execPath, ["server.js"], {
+    env: { ...process.env, DB_FILE: ":memory:", PORT: String(port) },
+  });
+  t.after(() => proc.kill());
+  await new Promise((resolve, reject) => {
+    proc.stdout.once("data", resolve);
+    proc.once("exit", () => reject(Error("test port unavailable")));
+  });
+  let cookie = "";
+  const send = (path, body) =>
+    fetch(origin + "/api/" + path, {
+      method: "POST",
+      headers: { origin, cookie, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const response = await send("demo", {});
+  cookie = response.headers.get("set-cookie").split(";")[0];
+  const session = await response.json();
+  const stock = session.data.stock.at(-1);
+  stock.qty = 1;
+  const setup = await send("save", session);
+  const { rev } = await setup.json();
+  const bodies = ["till-one", "till-two"].map((name) => ({
+    rev,
+    requestId: crypto.randomUUID(),
+    ticket: {
+      kind: "Sale",
+      amount: stock.rate,
+      discount: 0,
+      walkInName: name,
+      confirmed: true,
+      method: "Cash",
+      lines: [{ item: stock.id, qty: 1, rate: stock.rate }],
+    },
+  }));
+  const replies = await Promise.all(bodies.map((body) => send("ticket", body)));
+  const winner = replies.findIndex((r) => r.ok);
+  assert.deepEqual(replies.map((r) => r.status).sort(), [200, 409]);
+  const retry = await send("ticket", bodies[winner]);
+  assert.equal(retry.status, 200);
+  const saved = await retry.json();
+  assert.equal(saved.rev, rev + 1);
+  assert.equal(saved.data.orders.length, session.data.orders.length + 1);
+  assert.equal(available(saved.data, stock), 0);
+  assert.equal(saved.data.orders[0].payments.length, 1);
+  assert.equal(
+    (await send("ticket", { ...bodies[winner], rev: saved.rev })).status,
+    400,
+  );
+  const receipt = { ...saved, requestId: crypto.randomUUID() };
+  const open = receipt.data.orders.find((o) => due(o) > 50);
+  open.payments.push({
+    date: day(),
+    amount: 50,
+    method: "Cash",
+    confirmed: true,
+  });
+  const result = await send("save", receipt);
+  assert.equal(result.status, 200);
+  const confirmed = await (await send("save", receipt)).json();
+  assert.equal(confirmed.rev, saved.rev + 1);
+  assert.equal(
+    confirmed.data.orders.find((o) => o.id === open.id).payments.length,
+    open.payments.length,
+  );
 });

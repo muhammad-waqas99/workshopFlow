@@ -366,6 +366,7 @@ export function createTicket(d, v, staffId = null) {
     id: quote ? nextId(d.quotes) : Math.max(1001, nextId(d.orders)),
     customer,
     walkInName: customer ? "" : text(v.walkInName),
+    ...(c ? { customerName: c.name, customerPhone: c.phone || "" } : {}),
     date,
     due: sale ? date : v.due,
     kind: v.kind,
