@@ -27,7 +27,6 @@ import {
   directCost,
   methods,
   units,
-  serviceTypes,
   priceLine,
   confirmed,
 } from "./model.js";
@@ -358,7 +357,7 @@ function dashboard() {
       .slice(0, 4)
       .map((s) => queue.filter((o) => o.status === s).length);
   const low = data.stock.filter(
-      (s) => s.type !== "Service" && available(data, s) <= s.min,
+      (s) => !s.archived && s.type !== "Service" && available(data, s) <= s.min,
     ),
     late = queue.filter((o) => o.due < day());
   const cards = [
@@ -634,23 +633,105 @@ document.addEventListener("input", (e) => {
     $("#search").setSelectionRange(pos, pos);
   }
 });
+import { labelsFor, labelKinds, addLabel, sheetCategories } from "./model.js";
 const inventory = () =>
   list(
     "Products & services",
-    btn("Add item", "item", "plus"),
-    ["Name", "Type", "SKU", "Selling price", "Cost", "Available", ""],
+    btn("Categories & types", "catalogSetup", "tags") +
+      btn("New service", "newService", "plus") +
+      btn("Add item", "item", "plus", "primary"),
+    ["Name / Category", "Type", "SKU", "Rate", "Cost", "Available", ""],
     data.stock
-      .filter((x) => match(x.name, x.type, x.sku))
+      .filter((s) =>
+        match(
+          s.name,
+          s.type,
+          s.sku,
+          s.category,
+          s.productType,
+          s.grade,
+          s.thickness,
+          s.colour,
+          s.finish,
+          s.serviceDetails,
+          s.machine,
+          s.archived ? "Archived" : "",
+        ),
+      )
       .map((s) => [
-        esc(s.name),
-        esc(s.type),
+        esc(s.name) +
+          "<small>" +
+          esc([s.category, s.productType].filter(Boolean).join(" · ")) +
+          "</small>",
+        s.archived ? "Archived" : esc(s.type),
         esc(s.sku),
         money(s.rate) + " / " + esc(s.unit),
         money(s.cost),
         s.type === "Service" ? "—" : available(data, s) + " " + esc(s.unit),
-        btn("Edit", "item:" + s.id, "", "link"),
+        btn("Edit", "item:" + s.id, "", "link") +
+          btn(
+            s.archived ? "Restore" : "Archive",
+            "archive:" + s.id,
+            "",
+            "link",
+          ),
       ]),
   );
+actions.archive = (id) => {
+  const s = find("stock", id);
+  edit(
+    s.archived ? "Restore item" : "Archive item",
+    '<p class="wide">' +
+      esc(s.name) +
+      (s.archived
+        ? " will be available in new sales."
+        : " will be hidden from checkout. Existing bills and inventory history will stay on file.") +
+      "</p>",
+    (d) => {
+      d.stock.find((x) => x.id === +id).archived = !s.archived;
+    },
+    null,
+    s.archived ? "Restore" : "Archive",
+  );
+};
+actions.catalogSetup = (kind = "category") => {
+  edit(
+    "Categories & types",
+    options("kind", "Add to", Object.entries(labelKinds), kind) +
+      field("name", "Name") +
+      '<p class="wide" id="currentLabels"></p>',
+    (d, v) => addLabel(d, v.kind, v.name),
+    null,
+    "Add to catalog",
+  );
+  const select = $("dialog [name=kind]");
+  const update = () =>
+    ($("#currentLabels").textContent =
+      labelsFor(data, select.value).join(" · ") || "No saved entries yet.");
+  select.onchange = update;
+  update();
+};
+actions.newService = () => actions.item(null, null, "Service");
+function classification(key, kind, value) {
+  const label = labelKinds[kind];
+  return (
+    options(
+      key,
+      label,
+      [
+        ["", "None"],
+        ...labelsFor(data, kind),
+        ["__create", "+ New " + label.toLowerCase()],
+      ],
+      value,
+    ) +
+    '<label class="createLabel" hidden>New ' +
+    label.toLowerCase() +
+    '<input name="new' +
+    key +
+    '" maxlength="70" disabled></label>'
+  );
+}
 const balance = (c) =>
   round(
     c.opening +
@@ -679,8 +760,9 @@ function record(k, id, title, fields, validate, after) {
   );
 }
 Object.assign(actions, {
-  item: (id, after) => {
-    const s = find("stock", id) || {};
+  item: (id, after, initialType) => {
+    const s = find("stock", id) || {},
+      baseType = s.type || initialType || "Product";
     let code = +id || next(data.stock);
     while (
       data.stock.some(
@@ -688,128 +770,141 @@ Object.assign(actions, {
       )
     )
       code++;
-    record(
-      "stock",
-      id,
-      id ? "Edit item" : "Add item",
-      (x) =>
-        options("type", "Type", ["Product", "Material", "Service"], x.type) +
-        field("sku", "SKU / code", x.sku || "WF" + code) +
-        options(
-          "unit",
-          "Billing unit",
-          [...new Set([...units, ...(x.unit ? [x.unit] : [])])],
-          x.unit,
-        ) +
-        num("rate", "Full sheet / unit rate", x.rate) +
-        num("cost", "Cost per unit", x.cost) +
-        optional("notes", "Short note", x.notes) +
-        '<div class="wide fields" id="specific"></div>',
-      (d, v) => {
-        check(
-          v.sku &&
-            !d.stock.some(
-              (r) =>
-                r.id !== +id && r.sku?.toLowerCase() === v.sku.toLowerCase(),
-            ),
-          "Use a unique SKU.",
-        );
-        check(
-          !id ||
-            !d.orders.some((o) => o.lines.some((l) => l.item === +id)) ||
-            (s.unit === v.unit && s.type === v.type),
-          "This item has orders. Add a separate variant to change type or unit.",
-        );
-        check(
-          v.category !== "Hardware" || v.unit === "piece",
-          "Hardware uses pieces. Select piece as the billing unit.",
-        );
-        check(
-          v.unit !== "sheet" || (v.width > 0 && v.length > 0),
-          "Enter positive sheet dimensions.",
-        );
-        check(
-          !sheetCategories.includes(v.category) || v.unit === "sheet",
-          "Select sheet for this category.",
-        );
-        if (v.type === "Service") {
-          v.qty = v.min = 0;
-        } else
-          check(
-            available(d, { ...v, id: +id }) >= 0,
-            "Received quantity is below existing usage.",
-          );
-      },
-      after,
+    const unitFor = (t) =>
+      t === "Service" ? "job" : t === "Material" ? "sheet" : "piece";
+    const selected = s.unit || unitFor(baseType);
+    const title = id
+      ? "Edit item"
+      : initialType === "Service"
+        ? "New service"
+        : "Add item";
+    show(
+      title,
+      `<form id="catalogForm">
+    ${field("name", "Name", s.name)}${options("type", "Type", ["Product", "Material", "Service"], baseType)}
+    ${field("sku", "SKU / variant code", s.sku || "WF" + code)}
+    ${options("unit", "Billing unit", [...new Set([...units, selected])], selected)}
+    <div class="wide fields" id="specific"></div>
+    ${num("rate", "Selling rate", s.rate)}${num("cost", "Cost per unit", s.cost)}
+    <div class="wide">${optional("notes", "Short note", s.notes)}</div>
+    <label class="check wide" hidden id="duplicateWarning"><input type="checkbox" name="duplicate">This name exists. Keep a separate item with a different SKU.</label>
+    <button class="primary">Save ${initialType === "Service" ? "service" : "item"}</button></form>`,
     );
-    const type = $("[name=type]"),
-      unit = $("[name=unit]");
-    function sync() {
-      $("#specific").innerHTML =
-        type.value === "Service"
-          ? options(
-              "category",
-              "Service type",
-              [["", "Use item name"], ...serviceTypes],
-              s.category,
-            )
-          : options(
-              "category",
-              "Category",
-              [
-                ["", "Use item name"],
-                "SS 201",
-                "SS 304",
-                "MS Sheets (HR)",
-                "MS Sheets (CR)",
-                "Hardware",
-              ],
-              s.category,
-            ) +
-            optional("thickness", "Thickness / grade", s.thickness) +
-            num("qty", "Total received", s.qty) +
-            num("min", "Low stock threshold", s.min) +
-            (unit.value === "sheet"
-              ? num("width", "Sheet width (ft)", s.width || 4) +
-                num("length", "Sheet length (ft)", s.length || 8) +
-                num("areaRate", "Cut rate / sq ft", s.areaRate)
-              : "");
+    const form = $("#catalogForm"),
+      f = form.elements;
+    let lastType = baseType;
+    const drafts = { [baseType]: { ...s } };
+    function remember() {
+      const obj = (drafts[lastType] ??= {});
+      for (const el of $("#specific").querySelectorAll("[name]"))
+        obj[el.name] = el.value;
     }
-    type.onchange = () => {
-      unit.value =
-        type.value === "Service"
-          ? "job"
-          : type.value === "Material"
-            ? "sheet"
-            : "piece";
+    function sync() {
+      const kind = f.type.value,
+        unit = f.unit.value,
+        service = kind === "Service",
+        sheet = unit === "sheet";
+      const x = drafts[kind] || {};
+      f.rate.parentElement.firstChild.textContent = service
+        ? "Standard rate / " + unit
+        : sheet
+          ? "Full sheet rate"
+          : "Selling rate / " + unit;
+      f.rate.min = service ? "0.01" : "0";
+      $("#specific").innerHTML = service
+        ? classification("category", "operation", x.category) +
+          optional("machine", "Expected machine", x.machine) +
+          '<div class="wide">' +
+          optional("serviceDetails", "Service details", x.serviceDetails) +
+          "</div>"
+        : classification("category", "category", x.category) +
+          classification("productType", "productType", x.productType) +
+          num("qty", "Total received", x.qty) +
+          num("min", "Low stock threshold", x.min) +
+          (sheet
+            ? num("width", "Sheet width (ft)", x.width ?? 4) +
+              num("length", "Sheet length (ft)", x.length ?? 8) +
+              num("areaRate", "Cut rate / sq ft", x.areaRate)
+            : "") +
+          (x.category === "Hardware"
+            ? ""
+            : optional("grade", "Grade / material", x.grade) +
+              optional("thickness", "Thickness with unit", x.thickness)) +
+          optional("finish", "Finish", x.finish) +
+          optional("colour", "Colour", x.colour);
+      for (const el of $("#specific").querySelectorAll("[name]"))
+        if (x[el.name] != null) el.value = x[el.name];
+      toggle();
+      lastType = kind;
+    }
+    function toggle() {
+      for (const select of $("#specific").querySelectorAll("select")) {
+        const input = f["new" + select.name];
+        input.disabled = input.parentElement.hidden =
+          select.value !== "__create";
+        input.required = !input.disabled;
+      }
+    }
+    f.type.onchange = () => {
+      remember();
+      f.unit.value = unitFor(f.type.value);
       sync();
     };
-    unit.onchange = () => {
-      const prev = values($("dialog form"));
+    f.unit.onchange = () => {
+      remember();
+      const x = drafts[lastType];
+      if (
+        (x.category === "Hardware" && f.unit.value !== "piece") ||
+        (sheetCategories.includes(x.category) && f.unit.value !== "sheet")
+      )
+        x.category = "";
       sync();
-      for (const el of $("#specific").querySelectorAll("[name]")) {
-        if (prev[el.name] != null) el.value = prev[el.name];
-        if (
-          el.name === "category" &&
-          type.value !== "Service" &&
-          ((el.value === "Hardware" && unit.value !== "piece") ||
-            (sheetCategories.includes(el.value) && unit.value !== "sheet"))
-        )
-          el.value = "";
-      }
     };
     $("#specific").onchange = (e) => {
-      if (e.target.name !== "category" || type.value === "Service") return;
-      const category = e.target.value;
-      if (category === "Hardware" || sheetCategories.includes(category)) {
-        unit.value = category === "Hardware" ? "piece" : "sheet";
-        const old = values($("dialog form"));
+      if (e.target.name === "category" && f.type.value !== "Service") {
+        remember();
+        const category = e.target.value;
+        if (category === "Hardware") f.unit.value = "piece";
+        if (sheetCategories.includes(category)) f.unit.value = "sheet";
         sync();
-        for (const el of $("#specific").querySelectorAll("[name]"))
-          if (old[el.name] != null) el.value = old[el.name];
-      }
+      } else toggle();
     };
+    function warn() {
+      const value = f.name.value.trim().toLowerCase();
+      const duplicate = data.stock.some(
+        (x) => x.id !== +id && x.name.trim().toLowerCase() === value,
+      );
+      $("#duplicateWarning").hidden = !duplicate;
+      f.duplicate.required = duplicate;
+      f.duplicate.checked = false;
+    }
+    f.name.oninput = warn;
     sync();
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const v = values(form);
+      save((d) => {
+        check(v.name && v.sku, "Name and SKU are required.");
+        const service = v.type === "Service";
+        for (const key of ["category", "productType"]) {
+          if (v[key] === "__create")
+            v[key] = addLabel(d, service ? "operation" : key, v["new" + key]);
+          delete v["new" + key];
+        }
+        delete v.duplicate;
+        const updated = { ...s, ...v, id: id ? +id : next(d.stock) };
+        for (const key of service
+          ? ["productType", "grade", "thickness", "finish", "colour"]
+          : ["machine", "serviceDetails"])
+          delete updated[key];
+        if (updated.unit !== "sheet" || service)
+          for (const key of ["width", "length", "areaRate"])
+            delete updated[key];
+        if (service) updated.qty = updated.min = 0;
+        if (id) d.stock[d.stock.findIndex((r) => r.id === +id)] = updated;
+        else d.stock.push(updated);
+      }, after);
+    };
   },
   person: (id, after) =>
     record(
@@ -857,7 +952,12 @@ Object.assign(actions, {
         table(
           ["Item", "Available"],
           data.stock
-            .filter((s) => s.type !== "Service" && available(data, s) <= s.min)
+            .filter(
+              (s) =>
+                !s.archived &&
+                s.type !== "Service" &&
+                available(data, s) <= s.min,
+            )
             .map((s) => [esc(s.name), available(data, s)]),
         ) +
         head("Overdue orders") +
@@ -875,6 +975,10 @@ const lineInfo = (l) =>
     l.linear ? l.count + " × " + l.length + " ft" : "",
     l.sheetWidth ? "Sheet " + l.sheetWidth + " × " + l.sheetLength + " ft" : "",
     l.thickness,
+    l.productType,
+    l.grade,
+    l.finish,
+    l.colour,
     l.dimensions ? `${l.count} × ${l.width} × ${l.length} ft` : "",
     l.external ? "Customer material" : "",
     l.details,
@@ -932,12 +1036,6 @@ function customerMatches(query = "") {
         ? ""
         : "<small>No match. Use New customer.</small>");
 }
-const sheetCategories = [
-  "SS 201",
-  "SS 304",
-  "MS Sheets (HR)",
-  "MS Sheets (CR)",
-];
 const modeNames = [
   ["all", "All items"],
   ["service", "Services & modifications"],
@@ -948,24 +1046,54 @@ const modeNames = [
 ];
 function itemFilters() {
   const m = cart.mode || "all";
+  const sheets = m === "cut" || m === "full";
+  const goods = data.stock.filter((s) => !s.archived && s.type !== "Service");
+  const valid = goods.filter((s) =>
+    sheets
+      ? s.unit === "sheet"
+      : m === "other"
+        ? s.unit !== "sheet" && s.category !== "Hardware"
+        : m === "hardware"
+          ? s.category === "Hardware"
+          : true,
+  );
   const categories =
     m === "service"
-      ? serviceTypes
-      : m === "hardware"
-        ? ["Hardware"]
-        : m === "cut" || m === "full"
-          ? sheetCategories
-          : [...sheetCategories, "Hardware"];
+      ? labelsFor(data, "operation")
+      : m === "all"
+        ? labelsFor(data, "category")
+        : [
+            ...new Set([
+              ...(sheets ? sheetCategories : []),
+              ...valid.map((s) => s.category).filter(Boolean),
+            ]),
+          ];
+  const types = [
+    ...new Set(
+      valid
+        .filter((s) => !cart.category || s.category === cart.category)
+        .map((s) => s.productType)
+        .filter(Boolean),
+    ),
+  ];
   return (
     options("itemMode", "Show", modeNames, m) +
-    (m === "hardware" || m === "other"
+    (m === "hardware" || !categories.length
       ? ""
       : options(
           "itemCategory",
           "Category",
           [["", "All Categories"], ...categories],
           cart.category,
-        ))
+        )) +
+    (types.length && m !== "service"
+      ? options(
+          "itemProductType",
+          "Product type",
+          [["", "All types"], ...types],
+          cart.productType,
+        )
+      : "")
   );
 }
 function productList(query = "") {
@@ -992,8 +1120,20 @@ function productList(query = "") {
     };
     return (
       matches[m] &&
+      (!cart.productType || s.productType === cart.productType) &&
       (!cart.category || (s.category || s.name) === cart.category) &&
-      [s.name, s.sku, s.category, s.thickness]
+      [
+        s.name,
+        s.sku,
+        s.category,
+        s.thickness,
+        s.productType,
+        s.grade,
+        s.finish,
+        s.colour,
+        s.serviceDetails,
+        s.machine,
+      ]
         .join(" ")
         .toLowerCase()
         .includes(query.trim().toLowerCase())
@@ -1034,7 +1174,7 @@ function lineEditor(l, j) {
   if (cart.quoteId)
     return `<p>${esc(l.name)} · ${l.qty} ${esc(l.unit)} · ${money(l.qty * l.rate)}</p>`;
   return `<section class="lineEditor" data-index="${j}"><div class="row"><strong>${esc(s.name)}</strong>${btn("Remove", "remove:" + j, "x", "plain")}</div>
- <small>${[s.category, s.type, s.thickness, s.unit, s.width && s.length ? s.width + " × " + s.length + " ft" : "", s.notes, s.type !== "Service" ? "Available " + (limited ? s.available : available(data, s)) : "", l.cut && !l.external ? "Stock use estimated by area" : ""].filter(Boolean).map(esc).join(" · ")}</small>
+ <small>${[s.category, s.type, s.productType, s.grade, s.finish, s.colour, s.serviceDetails, s.machine, s.thickness, s.unit, s.width && s.length ? s.width + " × " + s.length + " ft" : "", s.notes, s.type !== "Service" ? "Available " + (limited ? s.available : available(data, s)) : "", l.cut && !l.external ? "Stock use estimated by area" : ""].filter(Boolean).map(esc).join(" · ")}</small>
  <div class="fields">
  ${
    s.unit === "sheet"
@@ -1159,7 +1299,8 @@ function checkout() {
       if (e.target.name === "itemMode") {
         c.mode = e.target.value;
         c.category = "";
-      } else c.category = e.target.value;
+      } else if (e.target.name === "itemCategory") c.category = e.target.value;
+      c.productType = e.target.name === "itemProductType" ? e.target.value : "";
       $("#itemFilters").innerHTML = itemFilters();
       $("#productSearch").value = "";
       $("#products").innerHTML = productList();
@@ -1343,6 +1484,7 @@ Object.assign(actions, {
     const cut = cart.mode === "cut" && s.unit === "sheet";
     cart.lines.push({
       item: s.id,
+      details: s.type === "Service" ? s.serviceDetails || "" : "",
       qty: 1,
       rate: cut ? s.areaRate || 0 : s.rate,
       cut,
@@ -1826,7 +1968,17 @@ pages.Inventory = [
         .filter(
           (s) =>
             s.type !== "Service" &&
-            match(s.name, s.sku, s.category, s.unit, s.thickness),
+            match(
+              s.name,
+              s.sku,
+              s.category,
+              s.productType,
+              s.unit,
+              s.thickness,
+              s.grade,
+              s.finish,
+              s.colour,
+            ),
         )
         .map((s) => [
           esc(s.name) +
@@ -1843,7 +1995,9 @@ pages.Inventory = [
           available(data, s) + " " + esc(s.unit),
           available(data, s) <= s.min ? "Low stock" : "In stock",
           btn("Edit", "item:" + s.id, "", "link") +
-            btn("Restock", "receive:" + s.id, "", "link"),
+            (s.archived
+              ? "Archived"
+              : btn("Restock", "receive:" + s.id, "", "link")),
         ]),
     ) +
     '<section class="card list">' +
@@ -1873,7 +2027,7 @@ actions.receive = (initial) => {
         "item",
         "Item",
         data.stock
-          .filter((s) => s.type !== "Service")
+          .filter((s) => s.type !== "Service" && !s.archived)
           .map((s) => [s.id, s.name]),
       ) +
       num("qty", "Quantity", 1) +

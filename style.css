@@ -1684,3 +1684,29 @@ dialog:has(#reviewShare) #error {
 #reviewShare #error:empty {
   display: none;
 }
+
+#catalogForm .check[hidden],
+#catalogForm .createLabel[hidden] {
+  display: none;
+}
+#catalogForm #specific {
+  border-block: 1px solid var(--line);
+  padding-block: 16px;
+}
+#catalogForm .fields {
+  gap: 14px;
+}
+#catalogForm .check {
+  color: #9d400d;
+  background: #fff6ef;
+  border-radius: 8px;
+  padding: 12px;
+}
+#currentLabels {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  #catalogForm .fields {
+    grid-template-columns: 1fr;
+  }
+}

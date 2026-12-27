@@ -7,6 +7,7 @@ import {
   demo,
   createTicket,
   postPayroll,
+  validateCatalog,
   day,
   due,
   paid,
@@ -67,6 +68,13 @@ function staffView(d, id) {
         length,
         category,
         thickness,
+        archived,
+        productType,
+        grade,
+        colour,
+        finish,
+        serviceDetails,
+        machine,
         sku,
       }) => ({
         id,
@@ -79,6 +87,13 @@ function staffView(d, id) {
         length,
         category,
         thickness,
+        archived,
+        productType,
+        grade,
+        colour,
+        finish,
+        serviceDetails,
+        machine,
         sku,
         available:
           type === "Service"
@@ -328,6 +343,11 @@ createServer(async (req, res) => {
             JSON.stringify(d?.advances) !== JSON.stringify(old.advances)
           )
             return reply(400, "Record salary and advances through Payroll.");
+          try {
+            validateCatalog(old, d);
+          } catch (e) {
+            return reply(400, e.message);
+          }
           const originals = new Map(old.orders.map((o) => [o.id, o]));
           if (
             !Array.isArray(d?.orders) ||

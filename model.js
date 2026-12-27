@@ -223,7 +223,7 @@ export function catalogItems(d) {
             (s.category === x.name || s.name === x.name),
         ),
     );
-  return [...extra, ...d.stock];
+  return [...extra, ...d.stock].filter((s) => !s.archived);
 }
 export function priceLine(s, l, limited = false) {
   assertInput(s, "Choose an item from the catalog.");
@@ -305,6 +305,10 @@ export function priceLine(s, l, limited = false) {
     notes: text(l.notes),
     category: s.category || "",
     thickness: s.thickness || "",
+    productType: s.productType || "",
+    finish: s.finish || "",
+    colour: s.colour || "",
+    grade: s.grade || "",
   };
 }
 export function createTicket(d, v, staffId = null) {
@@ -323,6 +327,11 @@ export function createTicket(d, v, staffId = null) {
         q.due >= day() &&
         v.kind === "Order",
       "Only pending, valid quotes can be approved.",
+    );
+  if (q)
+    assertInput(
+      q.lines.every((l) => !d.stock.some((s) => s.id === l.item && s.archived)),
+      "An item was archived. Restore it before approving this quotation.",
     );
   const source = q || v;
   assertInput(
@@ -619,4 +628,169 @@ export function postPayroll(d, v) {
     run.method = v.method;
   }
   return run;
+}
+export const sheetCategories = [
+  "SS 201",
+  "SS 304",
+  "MS Sheets (HR)",
+  "MS Sheets (CR)",
+];
+export const labelKinds = {
+  category: "Category",
+  productType: "Product type",
+  operation: "Service type",
+};
+const labelKey = (s) => String(s).trim().replace(/\s+/g, " ").toLowerCase();
+export function labelsFor(d, kind) {
+  const defaults =
+    kind === "category"
+      ? [...sheetCategories, "Hardware"]
+      : kind === "operation"
+        ? serviceTypes
+        : [];
+  const used = d.stock
+    .filter((s) =>
+      kind === "operation" ? s.type === "Service" : s.type !== "Service",
+    )
+    .map((s) => (kind === "productType" ? s.productType : s.category));
+  const names = [
+    ...defaults,
+    ...(d.catalogLabels || [])
+      .filter((x) => x.kind === kind)
+      .map((x) => x.name),
+    ...used,
+  ].filter(Boolean);
+  return [...new Set(names)];
+}
+export function addLabel(d, kind, raw) {
+  assertInput(Object.hasOwn(labelKinds, kind), "Select the kind of label.");
+  const name = String(raw || "")
+    .trim()
+    .replace(/\s+/g, " ");
+  assertInput(
+    name.length > 0 &&
+      name.length <= 70 &&
+      !["__create", "all categories"].includes(labelKey(name)),
+    "Enter a distinct label up to 70 characters.",
+  );
+  assertInput(
+    !labelsFor(d, kind).some((s) => labelKey(s) === labelKey(name)),
+    "That " + labelKinds[kind].toLowerCase() + " already exists.",
+  );
+  (d.catalogLabels ??= []).push({ kind, name });
+  return name;
+}
+export function validateCatalog(old, d) {
+  const previous = old.catalogLabels || [],
+    labels = d.catalogLabels || [];
+  assertInput(
+    Array.isArray(labels) &&
+      JSON.stringify(labels.slice(0, previous.length)) ===
+        JSON.stringify(previous),
+    "Keep existing catalog labels.",
+  );
+  const reference = { stock: old.stock, catalogLabels: [...previous] };
+  for (const row of labels.slice(previous.length))
+    addLabel(reference, row.kind, row.name);
+  assertInput(
+    Array.isArray(d.stock) &&
+      new Set(d.stock.map((s) => s.id)).size === d.stock.length,
+    "Check catalog item identifiers.",
+  );
+  const prior = new Map(old.stock.map((s) => [s.id, s]));
+  for (const s of d.stock) {
+    const prev = prior.get(s.id);
+    prior.delete(s.id);
+    if (JSON.stringify(prev) === JSON.stringify(s)) continue;
+    assertInput(
+      Number.isSafeInteger(s.id) &&
+        s.id > 0 &&
+        s.name?.trim() &&
+        ["Product", "Service", "Material"].includes(s.type),
+      "Choose an item name and type.",
+    );
+    if (!prev || s.sku !== prev.sku)
+      assertInput(
+        s.sku?.trim() &&
+          !d.stock.some(
+            (x) => x.id !== s.id && labelKey(x.sku) === labelKey(s.sku),
+          ),
+        "Use a unique SKU.",
+      );
+    assertInput(
+      units.includes(s.unit) || prev?.unit === s.unit,
+      "Choose a catalog billing unit.",
+    );
+    if (prev && (s.type !== prev.type || s.unit !== prev.unit)) {
+      const used =
+        [...old.orders, ...old.quotes].some((o) =>
+          o.lines.some((l) => l.item === s.id),
+        ) || old.purchases.some((p) => +p.item === s.id);
+      assertInput(
+        !used,
+        "This item is in use. Add another variant for a different type or unit.",
+      );
+    }
+    if (
+      prev &&
+      s.archived !== prev.archived &&
+      JSON.stringify({ ...prev, archived: s.archived }) === JSON.stringify(s)
+    )
+      continue;
+    assertInput(
+      [s.cost, s.rate, s.qty, s.min].every(valid),
+      "Use valid non-negative stock, cost and rates.",
+    );
+    if (s.type === "Service") {
+      assertInput(!s.qty && !s.min, "Service jobs do not hold stock.");
+      if (!prev || s.rate !== prev.rate)
+        assertInput(s.rate > 0, "Enter a positive standard service rate.");
+    } else {
+      assertInput(
+        s.category !== "Hardware" || s.unit === "piece",
+        "Hardware is sold in pieces.",
+      );
+      assertInput(
+        !sheetCategories.includes(s.category) || s.unit === "sheet",
+        "Use sheets for this category.",
+      );
+      if (s.unit === "sheet") {
+        if (
+          !prev ||
+          s.width !== prev.width ||
+          s.length !== prev.length ||
+          s.areaRate !== prev.areaRate
+        )
+          assertInput(
+            valid(s.width) &&
+              valid(s.length) &&
+              s.width > 0 &&
+              s.length > 0 &&
+              valid(s.areaRate ?? 0),
+            "Check sheet dimensions and cut rate.",
+          );
+      }
+      assertInput(
+        available(d, s) >= 0,
+        "Received quantity cannot be less than existing use.",
+      );
+    }
+    if (s.productType && s.productType !== prev?.productType)
+      assertInput(
+        labelsFor(reference, "productType").includes(s.productType),
+        "Choose an existing product type or add it first.",
+      );
+    if (s.category && (s.category !== prev?.category || s.type !== prev?.type))
+      assertInput(
+        labelsFor(
+          reference,
+          s.type === "Service" ? "operation" : "category",
+        ).includes(s.category),
+        "Choose a category or service type from the catalog.",
+      );
+  }
+  assertInput(
+    prior.size === 0,
+    "Archive catalog items instead of removing them.",
+  );
 }

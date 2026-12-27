@@ -391,3 +391,31 @@ test("salary and advance posting enforces confirmation and limits partial paymen
   assert.equal(summarize(d, day(), day()).salaries, 37000);
   assert.equal(summarize(d, day(), day()).profit, -42000);
 });
+
+import { addLabel, validateCatalog } from "./model.js";
+test("stock types and labels validate against existing units, preserve identity and stop archived sales", () => {
+  const old = demo(),
+    d = structuredClone(old);
+  const item = d.stock[8];
+  item.productType = addLabel(d, "productType", "Test grade");
+  validateCatalog(old, d);
+  assert.throws(() => addLabel(d, "productType", " test GRADE "));
+  const snapshot = structuredClone(d);
+  item.unit = "invalid";
+  assert.throws(() => validateCatalog(snapshot, d));
+  item.unit = "sheet";
+  item.width = 0;
+  assert.throws(() => validateCatalog(snapshot, d));
+  item.width = 4;
+  item.archived = true;
+  validateCatalog(snapshot, d);
+  assert.throws(() =>
+    createTicket(d, {
+      kind: "Sale",
+      discount: 0,
+      lines: [{ item: item.id, qty: 1, rate: 8200 }],
+    }),
+  );
+  d.stock.pop();
+  assert.throws(() => validateCatalog(snapshot, d));
+});
