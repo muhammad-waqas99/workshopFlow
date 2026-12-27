@@ -222,6 +222,14 @@ try {
   await fill("amount", "900");
   await submit();
   assert.equal((await get()).expenses[0].amount, 900);
+  const expenseId = (await get()).expenses[0].id;
+  await click("expense:" + expenseId);
+  await fill("notes", "Correction");
+  await submit();
+  await click("voidExpense:" + expenseId);
+  await fill("reason", "Duplicate");
+  await submit();
+  assert.equal((await get()).expenses[0].voidReason, "Duplicate");
   await click("page:Payroll");
   await click("advance");
   await fill("amount", "200");

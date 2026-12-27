@@ -232,3 +232,21 @@ test("staff access can only submit jobs, cannot see costs or change receipts and
   );
   assert.equal(await session(s), null);
 });
+
+test("payroll expense is separate from payout and advance recovery, voids stay out", () => {
+  const d = empty("Test");
+  const p = {
+    salary: 40000,
+    bonus: 2000,
+    deduction: 0,
+    advance: 5000,
+    recorded: day(-1),
+    paid: day(),
+  };
+  d.payroll.push(p);
+  d.expenses.push({ amount: 200, date: day(), voidReason: "Duplicate" });
+  const now = summarize(d, day(), day());
+  assert.equal(now.salaries, 37000);
+  assert.equal(now.profit, 0);
+  assert.equal(summarize(d, day(-1), day(-1)).profit, -42000);
+});

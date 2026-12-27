@@ -19,6 +19,7 @@ export const round = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 export const sum = (rows, fn) => round(rows.reduce((v, r) => v + fn(r), 0));
 export const total = (o) =>
   round(sum(o.lines, (l) => l.qty * l.rate) - o.discount);
+export const payrollCost = (p) => round(p.salary + p.bonus - p.deduction);
 export const net = (p) => round(p.salary + p.bonus - p.deduction - p.advance);
 export const paid = (o) => sum(o.payments.filter(confirmed), (p) => p.amount);
 export const due = (o) => round(total(o) - paid(o));
@@ -420,8 +421,12 @@ export function summarize(d, start, end) {
   const sales = sum(orders, total),
     collections = sum(receipts, (p) => p.amount),
     expenses = sum(
-      d.expenses.filter((e) => inside(e.date)),
+      d.expenses.filter((e) => !e.voidReason && inside(e.date)),
       (e) => e.amount,
+    ),
+    payrollExpense = sum(
+      d.payroll.filter((p) => inside(p.recorded || p.paid)),
+      payrollCost,
     ),
     salaries = sum(
       d.payroll.filter((p) => inside(p.paid)),
@@ -455,9 +460,10 @@ export function summarize(d, start, end) {
     collections,
     expenses,
     salaries,
+    payrollExpense,
     cost,
     missing: lines.filter((l) => !l.external && !(l.jobCost ?? l.cost)).length,
     outstanding: round(outstanding),
-    profit: round(sales - cost - expenses - salaries),
+    profit: round(sales - cost - expenses - payrollExpense),
   };
 }

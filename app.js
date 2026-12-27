@@ -23,6 +23,7 @@ let data,
   timer;
 import {
   summarize,
+  payrollCost,
   methods,
   units,
   serviceTypes,
@@ -396,7 +397,7 @@ function dashboard() {
    ["Net sales", m.sales],
    ["Direct cost", -m.cost],
    ["Expenses", -m.expenses],
-   ["Salaries paid", -m.salaries],
+   ["Payroll expense", -m.payrollExpense],
  ]
    .map(
      ([n, v]) => `<div class="row">${n}<strong>${money(v || 0)}</strong></div>`,
@@ -478,7 +479,7 @@ Object.assign(actions, {
   definitions: () =>
     show(
       "How totals work",
-      `<div class="help"><b>Net sales</b><p>Orders and counter sales after discounts, by creation date. Includes unpaid work. Excludes cancelled orders and all quotations.</p><b>Collections</b><p>Confirmed payments by receipt date, including advances and recoveries. Existing receipts from the previous version are treated as confirmed.</p><b>Outstanding</b><p>All unpaid orders and opening balances today, less receipts. Production and low stock also show current counts.</p><b>Expenses & estimated result</b><p>Sales less recorded direct costs, operating expenses and salaries paid during the period. Avoid entering payroll or material costs again as expenses. Missing costs can overstate profit.</p><b>Period</b><p>Calendar days including today, compared with the previous equal period. Older records without channel labels count as workshop orders. Select a day in the chart to see its transactions.</p></div>`,
+      `<div class="help"><b>Net sales</b><p>Orders and counter sales after discounts, by creation date. Includes unpaid work. Excludes cancelled orders and all quotations.</p><b>Collections</b><p>Confirmed payments by receipt date, including advances and recoveries. Existing receipts from the previous version are treated as confirmed.</p><b>Outstanding</b><p>All unpaid orders and opening balances today, less receipts. Production and low stock also show current counts.</p><b>Expenses & estimated result</b><p>Sales less recorded direct costs, operating expenses and payroll posted during the period. Payroll excludes advance recovery. Older salaries use the payment date if no posting date exists. See Salaries for actual payouts. Avoid entering payroll or material costs again as expenses. Missing costs can overstate profit.</p><b>Period</b><p>Calendar days including today, compared with the previous equal period. Older records without channel labels count as workshop orders. Select a day in the chart to see its transactions.</p></div>`,
     ),
 });
 // Put a printable copy in normal page flow so long dialogs can span pages.
@@ -1797,7 +1798,9 @@ actions.employee = (id) =>
     id,
     "Employee details",
     (x) =>
-      field("role", "Role", x.role) + num("salary", "Monthly salary", x.salary),
+      field("role", "Role", x.role) +
+      optional("phone", "Phone", x.phone) +
+      num("salary", "Monthly salary", x.salary),
   );
 pages.Payroll = [
   "wallet",
@@ -1831,6 +1834,26 @@ pages.Payroll = [
         ]),
     ) +
     '<section class="card list">' +
+    head("Advance balances") +
+    table(
+      ["Employee", "Issued", "Recovered", "Remaining"],
+      data.staff.map((s) => {
+        const issued = sum(
+            data.advances.filter((a) => +a.staff === s.id),
+            (a) => a.amount,
+          ),
+          recovered = sum(
+            data.payroll.filter((p) => +p.staff === s.id),
+            (p) => p.advance,
+          );
+        return [
+          name("staff", s.id),
+          money(issued),
+          money(recovered),
+          money(round(issued - recovered)),
+        ];
+      }),
+    ) +
     head("Staff advances", btn("Give advance", "advance", "plus")) +
     table(
       ["Date", "Employee", "Amount", "Note"],
@@ -1848,10 +1871,14 @@ actions.advance = () =>
     "New advance",
     pick("staff", "Employee", "staff") +
       date() +
+      options("method", "Paid via", methods) +
       num("amount", "Advance paid") +
       optional("note", "Note"),
     (d, v) => {
-      check(v.staff && v.amount > 0, "Select employee and enter amount.");
+      check(
+        v.staff && v.amount > 0 && v.date <= day(),
+        "Select an employee and enter a paid amount dated today or earlier.",
+      );
       d.advances.unshift(v);
     },
   );
@@ -1866,7 +1893,7 @@ actions.salary = () =>
     (d, v) => {
       check(
         v.staff &&
-          !d.payroll.some((p) => p.month === v.month && p.staff === v.staff),
+          !d.payroll.some((p) => p.month === v.month && +p.staff === +v.staff),
         "Choose an employee without a run this month.",
       );
       v.salary = find("staff", v.staff).salary;
@@ -1874,16 +1901,16 @@ actions.salary = () =>
         net(v) >= 0 &&
           v.advance <=
             sum(
-              d.advances.filter((a) => a.staff === v.staff),
+              d.advances.filter((a) => +a.staff === +v.staff),
               (a) => a.amount,
             ) -
               sum(
-                d.payroll.filter((a) => a.staff === v.staff),
+                d.payroll.filter((a) => +a.staff === +v.staff),
                 (a) => a.advance,
               ),
         "Check net pay and outstanding advances.",
       );
-      d.payroll.unshift({ ...v, id: next(d.payroll) });
+      d.payroll.unshift({ ...v, recorded: day(), id: next(d.payroll) });
     },
   );
 actions.payslip = (id) => {
@@ -1902,43 +1929,108 @@ actions.payslip = (id) => {
         ],
       ) +
       head(
-        p.paid ? "Paid " + fmt(p.paid) : "Unpaid",
+        p.paid
+          ? "Paid " + fmt(p.paid) + (p.method ? " · " + esc(p.method) : "")
+          : "Unpaid",
         btn("Print / Save PDF", "print", "printer"),
       ),
   );
 };
-actions.salaryPaid = (id) =>
-  edit("Confirm payment", date("paid", "Payment date"), (d, v) =>
-    Object.assign(
-      d.payroll.find((p) => p.id === +id),
-      v,
-    ),
+
+actions.salaryPaid = (id) => {
+  const p = find("payroll", id);
+  if (p.paid) return fail("This salary is already paid.");
+  edit(
+    "Confirm salary payment",
+    '<p class="wide">' +
+      name("staff", p.staff) +
+      " · " +
+      esc(p.month) +
+      " · " +
+      money(net(p)) +
+      "</p>" +
+      date("paid", "Payment date") +
+      options("method", "Method", methods),
+    (d, v) => {
+      check(
+        !p.paid && v.paid <= day(),
+        "Use today or an earlier payment date.",
+      );
+      Object.assign(
+        d.payroll.find((r) => r.id === +id),
+        v,
+      );
+    },
+    null,
+    "Confirm paid · " + money(net(p)),
   );
+};
 pages.Expenses = [
   "receipt",
   () =>
     list(
       "Workshop expenses",
       btn("Record expense", "expense", "plus"),
-      ["Date", "Category", "Notes", "Amount"],
+      ["Date", "Category", "Notes", "Method", "Amount", ""],
       data.expenses
         .filter((x) => match(x.name, x.notes))
-        .map((x) => [fmt(x.date), esc(x.name), esc(x.notes), money(x.amount)]),
+        .map((x) => [
+          fmt(x.date),
+          esc(x.name),
+          esc(x.notes),
+          esc(x.method || "—"),
+          money(x.amount),
+          x.voidReason
+            ? "Voided · " + esc(x.voidReason)
+            : btn("Edit", "expense:" + x.id, "", "link") +
+              btn("Void", "voidExpense:" + x.id, "", "link"),
+        ]),
     ),
 ];
-actions.expense = () =>
+actions.expense = (id) => {
+  const x = find("expenses", id) || {};
   edit(
-    "Record expense",
-    date() +
-      field("name", "Category", "", "text", 'list="expenseCategories"') +
+    id ? "Edit expense" : "Record expense",
+    date("date", "Date", x.date) +
+      field("name", "Category", x.name, "text", 'list="expenseCategories"') +
       '<datalist id="expenseCategories"><option>Electricity</option><option>Rent</option><option>Tea / Refreshment</option><option>Maintenance</option></datalist>' +
-      field("notes", "Notes", "", "text", "optional") +
-      num("amount", "Amount"),
+      optional("notes", "Notes", x.notes) +
+      options("method", "Paid via", methods, x.method) +
+      num("amount", "Amount", x.amount),
     (d, v) => {
-      check(v.amount > 0 && v.name, "Enter category and amount.");
-      d.expenses.unshift({ ...v, id: next(d.expenses) });
+      check(
+        v.amount > 0 && v.name && !x.voidReason,
+        "Enter a category and a positive amount.",
+      );
+      if (id) {
+        const old = d.expenses.find((r) => r.id === +id);
+        const { history, ...previous } = old;
+        Object.assign(old, v, { history: [...(history || []), previous] });
+      } else d.expenses.unshift({ ...v, id: next(d.expenses) });
     },
   );
+};
+actions.voidExpense = (id) => {
+  const x = find("expenses", id);
+  edit(
+    "Void expense",
+    '<p class="wide">' +
+      esc(x.name) +
+      " · " +
+      money(x.amount) +
+      " will be excluded from totals. Its history stays on file.</p>" +
+      field("reason", "Reason"),
+    (d, v) => {
+      check(v.reason, "Enter a reason.");
+      Object.assign(
+        d.expenses.find((r) => r.id === +id),
+        { voidReason: v.reason, voidDate: day() },
+      );
+    },
+    null,
+    "Void expense",
+  );
+};
 let reportType = "Sales",
   from,
   to;
@@ -1953,7 +2045,7 @@ function report() {
         ["Sales", m.sales],
         ["Direct cost", -m.cost],
         ["Expenses", -m.expenses],
-        ["Salaries paid", -m.salaries],
+        ["Payroll expense", -m.payrollExpense],
       ],
       1,
     ],
@@ -1982,9 +2074,34 @@ function report() {
     Expenses: [
       ["Date", "Category", "Amount"],
       data.expenses
-        .filter((e) => inside(e.date))
+        .filter((e) => !e.voidReason && inside(e.date))
         .map((e) => [e.date, esc(e.name), e.amount]),
       2,
+    ],
+    "Payroll expense": [
+      ["Posted", "Month", "Employee", "Expense"],
+      data.payroll
+        .filter((p) => inside(p.recorded || p.paid))
+        .map((p) => [
+          p.recorded || p.paid,
+          p.month,
+          name("staff", p.staff),
+          payrollCost(p),
+        ]),
+      3,
+    ],
+    "Staff advances": [
+      ["Date", "Employee", "Method", "Amount", "Note"],
+      data.advances
+        .filter((a) => inside(a.date))
+        .map((a) => [
+          a.date,
+          name("staff", a.staff),
+          esc(a.method || "—"),
+          a.amount,
+          esc(a.note),
+        ]),
+      3,
     ],
     Salaries: [
       ["Paid on", "Month", "Employee", "Net"],
