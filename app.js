@@ -225,109 +225,228 @@ function render() {
   root.innerHTML = `<aside>${logo}<div class="workspace">${icon("store", 19)}<div><strong>${esc(data.name)}</strong><small>Main branch</small></div></div>
  <nav>${entries.map(([k, [i]], j) => (["WORKSPACE", "", "", "", "MANAGEMENT", "", "", "", "BUSINESS"][j] ? `<small>${j === 0 ? "Workspace" : j === 4 ? "Management" : "Business"}</small>` : "") + btn(k, "page:" + k, i, k === page ? "selected" : "")).join("")}</nav>
  <div class="account"><span class="avatar">${limited ? "ST" : "AD"}</span><div><strong>${limited ? "Staff" : "Admin"}</strong><small>${esc(email)}</small></div>${btn("", "logout", "log-out", "plain")}</div></aside>
- <main><header>${btn("", "menu", "menu", "mobile plain")}<div class="crumb">${icon("panels-top-left")} Workspace ${icon("chevron-right", 14)} <b>${page}</b></div><div class="spacer"></div>${btn("Search", "lookup", "search", "plain")}${btn("", "alerts", "bell", "plain")}<span class="avatar">${limited ? "ST" : "AD"}</span></header>
- <article><div class="row title"><div><h1>${page}</h1><p>${page === "Dashboard" ? "Here’s what’s happening at your workshop today." : esc(data.name) + " · Main branch"}</p></div><div class="tools">${page === "Dashboard" ? `<select id="period">${[7, 30, 90].map((n) => `<option value="${n}" ${n === period ? "selected" : ""}>Last ${n} days</option>`).join("")}</select>` : ""}${btn("New order", "newOrder", "plus", "primary")}</div></div>
+ <main><header>${btn("", "menu", "menu", "mobile plain")}<div class="crumb">${icon("panels-top-left")} Workspace ${icon("chevron-right", 14)} <b>${page}</b></div><div class="spacer"></div>${limited ? "" : btn("Search", "lookup", "search", "plain")}${limited ? "" : btn("", "alerts", "bell", "plain")}<span class="avatar">${limited ? "ST" : "AD"}</span></header>
+ <article><div class="row title"><div><h1>${page}</h1><p>${page === "Dashboard" ? "Last " + period + " " + (period === 1 ? "day" : "days") + " · " + fmt(day(1 - period)) + (period === 1 ? "" : " – " + fmt(day())) : limited ? "Your orders · Staff access" : esc(data.name) + " · Main branch"}</p></div><div class="tools">${page === "Dashboard" ? `<div class="tabs periods" aria-label="Last days">${[1, 2, 3, 7, 30, 90].map((n) => btn(n + "D", "period:" + n, "", period === n ? "on" : "")).join("")}</div>` + btn("Counter sale", "newOrder:Sale", "shopping-cart") : ""}${page === "Counter sale" ? btn("Start sale", "newOrder:Sale", "plus", "primary") : page === "Quotations" ? btn("New quotation", "newOrder:Quotation", "plus", "primary") : btn("New order", "newOrder", "plus", "primary")}</div></div>
  <div id="view">${pages[page][1]()}</div></article></main>`;
   icons();
-  if ($("#period"))
-    $("#period").onchange = (e) => {
-      from = to = null;
-      period = +e.target.value;
-      render();
-    };
 }
-const colors = [
-  "#09855e",
-  "#4e8cfc",
-  "#e9a535",
-  "#9370ed",
-  "#9cb0ae",
-  "#ee8672",
-];
-function plot(vals, i, mini = false) {
-  const width = mini ? 92 : 600,
-    H = mini ? 36 : 190,
-    max = Math.max(...vals, 1);
-  const points = vals.map((v, j) => [
-    (j * width) / (vals.length - 1),
-    H - (v / max) * (H - 5),
-  ]);
-  const path = points
-    .map(([x, y], j) => (j ? "L" + x + "," + y : "M0," + y))
-    .join(" ");
-  return `<svg class="${mini ? "mini" : "plot"}" viewBox="0 0 ${width} ${H + 2}" preserveAspectRatio="none"><defs><linearGradient id="g${i}" x2="0" y2="1"><stop stop-color="${colors[i]}" stop-opacity=".21"/><stop offset="1" stop-color="${colors[i]}" stop-opacity="0"/></linearGradient></defs><path d="${path} V${H} H0 Z" fill="url(#g${i})"/><path d="${path}" stroke="${colors[i]}" fill="none" stroke-linejoin="round" stroke-width="2"/>${mini ? "" : points.map(([x, y], j) => `<circle cx="${x}" cy="${y}" r="5" fill="transparent"><title>${fmt(day(j - period + 1))} · ${money(vals[j])}</title></circle>`).join("")}</svg>`;
+const palette = ["#355af6", "#ff8045", "#a68cf5", "#12a68b", "#74849d"];
+function trendSeries(rows, keys) {
+  const single = rows.length === 1;
+  const max = Math.max(1, ...rows.flatMap((r) => keys.map((k) => r[k])));
+  const scale = Math.pow(10, Math.floor(Math.log10(max)) - 1);
+  const ceiling = Math.ceil(max / (4 * scale)) * 4 * scale;
+  const x = (j) => (single ? 300 : (600 * j) / (rows.length - 1)),
+    y = (v) => 184 - (v * 176) / ceiling;
+  const series = keys
+    .map((key, i) => {
+      const points = rows.map((r, j) => [x(j), y(r[key])]);
+      if (single)
+        return `<rect x="${230 + 75 * i}" width="65" height="${184 - y(rows[0][key])}" y="${y(rows[0][key])}" fill="${palette[i]}" rx="5"/>`;
+      let d = "M" + points[0].join(" ");
+      points.slice(1).forEach(([a, b], j) => {
+        const [px, py] = points[j],
+          mid = (px + a) / 2;
+        d += " C" + mid + " " + py + " " + mid + " " + b + " " + a + " " + b;
+      });
+      return `<path d="${d} V184 H0 Z" fill="url(#shade${i})"/><path d="${d}" stroke="${palette[i]}" stroke-width="2.7" stroke-linejoin="round" fill="none" vector-effect="non-scaling-stroke"/>${points.map(([a, b]) => `<circle cx="${a}" cy="${b}" r="4" fill="white" stroke="${palette[i]}" stroke-width="2"/>`).join("")}`;
+    })
+    .join("");
+  return `<div class="trend">${[0, 1, 2, 3, 4].map((j) => `<span style="top:${(8 + j * 44) / 1.84}%">${((ceiling * (4 - j)) / 4).toLocaleString("en-US")}</span>`).join("")}
+ <svg viewBox="0 0 600 184" preserveAspectRatio="none" aria-hidden="true"><defs>${palette
+   .slice(0, 2)
+   .map(
+     (color, i) =>
+       `<linearGradient id="shade${i}" x2="0" y2="1"><stop stop-color="${color}" stop-opacity=".2"/><stop offset="1" stop-color="${color}" stop-opacity=".01"/></linearGradient>`,
+   )
+   .join("")}</defs>${series}</svg>
+ ${rows.map((r, j) => `<button class="point" data-action="daily:${r.date}" style="left:${x(j) / 6}%;width:${single ? 100 : 100 / (rows.length - 1)}%" aria-label="${fmt(r.date)}"><small ${j % Math.ceil(rows.length / 7) ? "hidden" : ""}>${fmt(r.date).slice(0, -5)}</small><span class="hint" style="--shift:${single || (j && j !== rows.length - 1) ? "-50%" : j ? "-100%" : "0%"}">${fmt(r.date)}${keys.map((k) => `<b>${k} · ${chartMode === "Money" ? money(r[k]) : r[k]}</b>`).join("")}</span></button>`).join("")}</div>`;
+}
+function dayMetrics(date) {
+  const m = summarize(data, date, date);
+  return {
+    ...m,
+    date,
+    ordersCount: m.orders.length,
+    workshop: m.orders.filter((o) => o.kind !== "Sale").length,
+    counter: m.orders.filter((o) => o.kind === "Sale").length,
+  };
+}
+function breakdown(rows) {
+  const lines = rows.flatMap((o) =>
+    o.lines.map((l) => ({
+      ...l,
+      value:
+        total(o) + o.discount
+          ? (l.qty * l.rate * total(o)) / (total(o) + o.discount)
+          : 0,
+    })),
+  );
+  const groups = Object.entries(
+    Object.groupBy(lines, (l) => l.category || l.name),
+  )
+    .map(([name, parts]) => [name, sum(parts, (l) => l.value)])
+    .sort((a, b) => b[1] - a[1]);
+  const peak = groups[0]?.[1] || 1;
+  return (
+    groups
+      .slice(0, 6)
+      .map(
+        ([n, v]) =>
+          `<div class="barItem"><div class="row">${esc(n)}<strong>${money(v)}</strong></div><div><i style="width:${(100 * v) / peak}%"></i></div></div>`,
+      )
+      .join("") || "<p>No orders in this period.</p>"
+  );
 }
 function dashboard() {
   const all = active(data),
-    dates = Array.from({ length: period }, (_, j) => day(j - period + 1)),
-    rows = all.filter((o) => dates.includes(o.date));
-  const daily = dates.map((date) => all.filter((o) => o.date === date)),
-    payments = all
-      .flatMap((o) => o.payments)
-      .concat(data.customers.flatMap((c) => c.recoveries || []));
-  const billed = daily.map((g) => sum(g, total)),
-    received = dates.map((date) =>
-      sum(
-        payments.filter((p) => p.date === date),
-        (p) => p.amount,
-      ),
+    days = Array.from({ length: period }, (_, j) =>
+      dayMetrics(day(j + 1 - period)),
     );
-  const mix = Object.entries(
-    Object.groupBy(
-      rows.flatMap((o) => o.lines),
-      (l) => l.name,
+  const m = summarize(data, day(1 - period), day()),
+    previous = summarize(data, day(1 - 2 * period), day(-period));
+  const queue = all.filter((o) => o.status !== "Delivered"),
+    counts = statuses
+      .slice(0, 4)
+      .map((s) => queue.filter((o) => o.status === s).length);
+  const low = data.stock.filter(
+      (s) => s.type !== "Service" && available(data, s) <= s.min,
     ),
-  ).sort((a, b) => b[1].length - a[1].length);
-  const slices = mix.slice(0, 5);
-  if (mix.length > 5) slices.push(["Other", mix.slice(5).flatMap((m) => m[1])]);
-  const count = rows.flatMap((o) => o.lines).length;
+    late = queue.filter((o) => o.due < day());
+  const cards = [
+    ["Net sales", "sales", "chart-no-axes-combined", "Sales"],
+    ["Collections", "collections", "wallet", "Collections"],
+    ["Outstanding", "outstanding", "clock-3", "debt"],
+    ["Expenses", "expenses", "receipt", "Expenses"],
+  ];
+  const keys =
+    chartMode === "Money" ? ["sales", "collections"] : ["workshop", "counter"];
   let pos = 0;
-  const gradient = slices
-    .map(([, lines], i) => {
+  const segments = counts
+    .map((v, i) => {
       const start = pos;
-      pos += (100 * lines.length) / count;
-      return colors[i] + " " + start + "% " + pos + "%";
+      pos += v / queue.length;
+      return !v
+        ? ""
+        : `<circle cx="80" cy="80" r="65" pathLength="100" fill="none" stroke="${palette[i]}" stroke-width="21" stroke-dasharray="${Math.max(0.1, (v * 100) / queue.length - 0.9)} ${100 - Math.max(0.1, (v * 100) / queue.length - 0.9)}" stroke-dashoffset="${-start * 100}" transform="rotate(-90 80 80)"/>`;
     })
-    .join(",");
-  const max = Math.max(...billed, 1);
-  return `<div class="stats">${[
-    ["Net sales", "wallet", money(sum(rows, total)), billed, "Reports"],
-    [
-      "Collections",
-      "banknote",
-      money(sum(received, (x) => x)),
-      received,
-      "Reports",
-    ],
-    [
-      "Outstanding",
-      "clock-3",
-      money(sum(rows, due)),
-      daily.map((g) => sum(g, due)),
-      "Orders",
-    ],
-    [
-      "Total orders",
-      "package",
-      rows.length,
-      daily.map((g) => g.length),
-      "Orders",
-    ],
-  ]
-    .map(
-      ([t, i, v, a, p], j) =>
-        `<button class="card metric" data-action="page:${p}"><span><i style="color:${colors[j]};background:${colors[j]}14">${icon(i, 17)}</i>${t}</span><b>${v}</b><div><small>${period} days</small>${plot(a.slice(-14), j, true).replaceAll("g" + j, "m" + j)}</div></button>`,
-    )
+    .join("");
+  return `<div class="stats">${cards
+    .map(([label, k, i, a], j) => {
+      const value = m[k],
+        diff = round(value - previous[k]);
+      const delta = previous[k]
+        ? (diff > 0 ? "+" : "") + round((diff * 100) / previous[k]) + "%"
+        : diff
+          ? "New"
+          : "No change";
+      return `<button class="card metric" data-action="drill:${a}"><span>${icon(i, 18)} ${label} ${icon("arrow-up-right", 15)}</span><b>${money(value)}</b><div><small>${k === "outstanding" ? "All open balances" : delta + " vs prior " + period + "d"}</small></div></button>`;
+    })
     .join("")}</div>
- <div class="charts"><section class="card">${head("Sales overview", btn("View report", "page:Reports", "arrow-up-right", "link"))}
- <p>Net sales · PKR</p><div class="chart">${[1, 0.75, 0.5, 0.25, 0].map((x) => `<small style="top:${100 - x * 100}%">${Math.round(x * max).toLocaleString()}</small>`).join("")}${plot(billed, 0)}</div><div class="axis">${dates
-   .filter((_, i) => i % Math.ceil(period / 6) === 0)
-   .map((d) => "<small>" + fmt(d).slice(0, -5) + "</small>")
-   .join("")}</div></section>
- <section class="card">${head("Order mix")}<div class="ring" style="background:${count ? "conic-gradient(" + gradient + ")" : "#e5e9e8"}"><div><b>${count}</b><small>Line items</small></div></div>
- ${slices.map(([n, l], j) => `<div class="legend"><i style="background:${colors[j]}"></i>${esc(n)} <strong>${Math.round((100 * l.length) / count)}%</strong></div>`).join("") || "<p>No orders yet</p>"}</section></div>
- <section class="card list">${head("Recent orders", btn("View all", "page:Orders", "arrow-right", "link"))}${ordersTable(rows.slice(0, 6))}</section>`;
+ <div class="charts"><section class="card trendPanel">${head(chartMode === "Money" ? "Sales & collections" : "Orders by channel", `<div class="tabs">${["Money", "Orders"].map((k) => btn(k, "chart:" + k, "", chartMode === k ? "on" : "")).join("")}</div>`)}
+ <div class="keys">${keys.map((k, j) => `<span><i style="background:${palette[j]}"></i>${k} <b>${chartMode === "Money" ? money(m[k]) : sum(days, (d) => d[k])}</b></span>`).join("")}</div>
+ ${trendSeries(days, keys)}</section>
+ <section class="card production">${head("Production now", btn("Board", "page:Production", "arrow-up-right", "link"))}
+ <div class="dial"><div><svg viewBox="0 0 160 160"><circle cx="80" cy="80" r="65" fill="none" stroke="#f0f3f8" stroke-width="21"/>${segments}</svg><b>${queue.length}<small>Open jobs</small></b></div>
+ <section>${counts.map((n, i) => btn(`<i style="background:${palette[i]}"></i>${statuses[i]} <b>${n}</b>`, "stage:" + i, "", "plain")).join("")}</section></div>
+ ${btn(late.length + " overdue · " + low.length + " low stock", "alerts", "triangle-alert", "warnings")}</section></div>
+ <div class="charts bottom"><section class="card list">${head("Recent orders", btn("View all", "page:Orders", "arrow-right", "link"))}
+ ${table(
+   ["Order", "Customer", "Net sales", "Payment", "Stage"],
+   m.orders
+     .slice(0, 6)
+     .map((o) => [
+       btn("#" + o.id, "order:" + o.id, "", "link"),
+       customer(o),
+       money(total(o)),
+       settlement(o),
+       badge(o.status),
+     ]),
+ )}</section>
+ <section class="card profit">${head("Profit & loss", btn("How it works", "definitions", "info", "link"))}
+ ${[
+   ["Net sales", m.sales],
+   ["Direct cost", -m.cost],
+   ["Expenses", -m.expenses],
+   ["Salaries paid", -m.salaries],
+ ]
+   .map(
+     ([n, v]) => `<div class="row">${n}<strong>${money(v || 0)}</strong></div>`,
+   )
+   .join("")}
+ <div class="row result">Estimated ${m.profit < 0 ? "loss" : "profit"}<b>${money(Math.abs(m.profit))}</b></div><small>${m.missing ? m.missing + " items have zero or missing costs." : "Based on recorded costs."}</small></section></div>
+ <div class="charts"><section class="card">${head("Top sales by item or category")}${breakdown(m.orders)}</section><section class="card list">${head("Low stock now", btn("Inventory", "page:Inventory", "arrow-up-right", "link"))}${table(
+   ["Item", "Available", "Minimum"],
+   low.map((s) => [esc(s.name), available(data, s), s.min]),
+ )}</section></div><section class="card list">${head("Payment breakdown", btn("All receipts", "drill:Collections", "arrow-right", "link"))}${table(
+   ["Method", "Entries", "Collected"],
+   Object.entries(Object.groupBy(m.receipts, (p) => p.method || "Cash")).map(
+     ([k, v]) => [esc(k), v.length, money(sum(v, (p) => p.amount))],
+   ),
+ )}</section>`;
 }
+Object.assign(actions, {
+  period: (n) => {
+    period = +n;
+    from = to = null;
+    render();
+  },
+  chart: (k) => {
+    chartMode = k;
+    render();
+    animate($(".trend svg"), { opacity: 0.6 });
+  },
+  stage: (i) =>
+    show(
+      statuses[i],
+      ordersTable(data.orders.filter((o) => o.status === statuses[i])),
+    ),
+  daily: (d) => {
+    const m = dayMetrics(d);
+    show(
+      fmt(d),
+      head("Sales " + money(m.sales)) +
+        ordersTable(m.orders) +
+        head("Collections " + money(m.collections)) +
+        table(
+          ["Customer", "Method", "Received"],
+          m.receipts.map((p) => [
+            customer(p),
+            esc(p.method || "Cash"),
+            money(p.amount),
+          ]),
+        ),
+    );
+  },
+  drill: (k) => {
+    if (k === "debt") {
+      show(
+        "Outstanding today",
+        ordersTable(active(data).filter((o) => due(o) > 0)) +
+          head("Opening balances remaining") +
+          table(
+            ["Customer", "Amount"],
+            data.customers
+              .filter((c) => c.opening)
+              .map((c) => [
+                esc(c.name),
+                money(c.opening - sum(c.recoveries || [], (p) => p.amount)),
+              ]),
+          ),
+      );
+      return;
+    }
+    from = day(1 - period);
+    to = day();
+    reportType = k;
+    actions.page("Reports");
+  },
+  definitions: () =>
+    show(
+      "How totals work",
+      `<div class="help"><b>Net sales</b><p>Orders and counter sales after discounts, by creation date. Includes unpaid work. Excludes cancelled orders and all quotations.</p><b>Collections</b><p>Confirmed payments by receipt date, including advances and recoveries. Existing receipts from the previous version are treated as confirmed.</p><b>Outstanding</b><p>All unpaid orders and opening balances today, less receipts. Production and low stock also show current counts.</p><b>Expenses & estimated result</b><p>Sales less recorded direct costs, operating expenses and salaries paid during the period. Avoid entering payroll or material costs again as expenses. Missing costs can overstate profit.</p><b>Period</b><p>Calendar days including today, compared with the previous equal period. Older records without channel labels count as workshop orders. Select a day in the chart to see its transactions.</p></div>`,
+    ),
+});
 modal.oncancel = (e) => {
   if (returnTo) {
     e.preventDefault();
@@ -757,6 +876,8 @@ function syncCart() {
     box.querySelector(".lineSum").textContent =
       (area ? l.qty + " sq ft · " : "") + money(round(l.qty * l.rate));
   });
+  if ($(".basket h2"))
+    $(".basket h2").textContent = "Items · " + c.lines.length;
   const bill = total(c);
   $("#bill").textContent = money(bill);
   if ($("#remaining"))
@@ -1220,7 +1341,7 @@ Object.assign(pages, {
   "Counter sale": [
     "shopping-cart",
     () =>
-      head("Register", btn("Start sale", "newOrder:Sale", "plus", "primary")) +
+      "<p>Use Start sale for immediate handover and New order for pickup.</p>" +
       '<br><section class="card list">' +
       head("Today’s completed sales") +
       ordersTable(
@@ -1233,7 +1354,7 @@ Object.assign(pages, {
     () =>
       list(
         "Orders",
-        btn("New order", "newOrder", "plus"),
+        "",
         ["Order", "Customer", "Items", "Due", "Balance", "Status"],
         data.orders
           .filter((o) => match(o.id, customer(o), items(o), o.status))
@@ -1252,7 +1373,7 @@ Object.assign(pages, {
     () =>
       list(
         "Quotations",
-        btn("New quotation", "newOrder:Quotation", "plus"),
+        "",
         [
           "Quotation",
           "Customer",
@@ -1550,19 +1671,9 @@ function report() {
     ],
     Collections: [
       ["Date", "Customer", "Method", "Amount"],
-      [
-        ...orders.flatMap((o) =>
-          o.payments.map((p) => [p.date, customer(o), p.method, p.amount]),
-        ),
-        ...data.customers.flatMap((c) =>
-          (c.recoveries || []).map((r) => [
-            r.date,
-            esc(c.name),
-            "Cash",
-            r.amount,
-          ]),
-        ),
-      ].filter((r) => inside(r[0])),
+      summarize(data, from || day(1 - period), to || day()).receipts.map(
+        (p) => [p.date, customer(p), esc(p.method || "Cash"), p.amount],
+      ),
       3,
     ],
     Expenses: [

@@ -1095,3 +1095,331 @@ td .badge {
     display: flex;
   }
 }
+.periods {
+  margin: 0;
+}
+.periods button {
+  min-width: 42px;
+}
+.title .tools {
+  gap: 10px;
+}
+.title h1 {
+  font-size: 29px;
+}
+.title p {
+  font-size: 13px;
+}
+.metric {
+  position: relative;
+  overflow: hidden;
+  padding: 19px 20px;
+  isolation: isolate;
+}
+.metric:first-child {
+  color: white;
+  background: #254ee5;
+  border-color: #254ee5;
+}
+.metric:first-child:after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 35%;
+  background: repeating-radial-gradient(
+    ellipse at 103% 140%,
+    transparent 0 10px,
+    #ffffff1b 11px 12px
+  );
+  z-index: -1;
+}
+.metric:first-child :is(span, small) {
+  color: white;
+}
+.metric span {
+  color: #4c5b76;
+  font-weight: 520;
+}
+.metric span svg:last-child {
+  margin-left: auto;
+  opacity: 0.64;
+}
+.metric b {
+  font-weight: 630;
+  letter-spacing: -1px;
+  font-size: clamp(21px, 1.8vw, 31px);
+  margin: 16px 0 6px;
+}
+.trendPanel,
+.production {
+  padding: 20px 22px;
+}
+.trendPanel .tabs {
+  margin: 0;
+}
+.keys,
+.keys span,
+.dial button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  text-transform: capitalize;
+}
+.keys {
+  gap: 18px;
+  margin: 18px 0 0;
+  flex-wrap: wrap;
+}
+.keys span {
+  color: #56637b;
+}
+.keys b {
+  color: #152038;
+  font-weight: 570;
+}
+.keys i,
+.dial i {
+  width: 9px;
+  height: 9px;
+  display: inline-block;
+  border-radius: 3px;
+}
+.trend {
+  position: relative;
+  height: 177px;
+  margin: 19px 22px 30px 55px;
+}
+.trend > svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.trend > span {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  text-indent: -55px;
+  border-top: 1px dashed #dfe5ef;
+  font-size: 11px;
+  color: #73819a;
+  line-height: 0;
+}
+.point {
+  height: 100%;
+  background: transparent !important;
+  border: 0;
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  padding: 0;
+  max-width: 100%;
+}
+.point:first-of-type:not(:only-of-type) {
+  clip-path: inset(-10px -250px -40px 20%);
+}
+.point:last-of-type:not(:only-of-type) {
+  clip-path: inset(-10px 20% -40px -250px);
+}
+.point small {
+  position: absolute;
+  top: calc(100% + 8px);
+  font-size: 11px;
+}
+.point:hover,
+.point:focus {
+  z-index: 1;
+}
+.point:hover:before,
+.point:focus:before {
+  content: "";
+  height: 100%;
+  border-left: 1px dashed #8595bb;
+}
+.hint {
+  display: none;
+  position: absolute;
+  background: #111b31;
+  color: white;
+  padding: 11px;
+  font-size: 12px;
+  left: 50%;
+  transform: translateX(var(--shift));
+  text-align: left;
+  box-shadow: 0 4px 15px #11224424;
+  border-radius: 9px;
+}
+.hint b {
+  display: block;
+  font-size: 11px;
+  font-weight: 520;
+  margin-top: 5px;
+  text-transform: capitalize;
+}
+.point:hover .hint,
+.point:focus .hint {
+  display: block;
+}
+.charts {
+  grid-template-columns: minmax(0, 1.75fr) minmax(330px, 1fr);
+}
+.dial {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 23px 0;
+}
+.dial > div {
+  width: 48%;
+  max-width: 180px;
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.dial svg {
+  width: 100%;
+}
+.dial > div b {
+  position: absolute;
+  text-align: center;
+  font-size: 27px;
+  letter-spacing: -1px;
+}
+.dial small {
+  display: block;
+  font-size: 11px;
+  letter-spacing: 0;
+  font-weight: 460;
+}
+.dial section {
+  flex: 1;
+}
+.dial button {
+  width: 100%;
+  justify-content: start;
+  text-transform: none;
+  font-weight: 450;
+  padding: 9px 3px;
+}
+.dial button b {
+  margin-left: auto;
+}
+.warnings {
+  background: #fff4ea;
+  color: #984217;
+  border: 0;
+  width: 100%;
+  font-size: 13px;
+}
+.production,
+.profit {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.profit .row {
+  padding: 9px 0;
+  color: #586580;
+  font-size: 13px;
+}
+.profit strong {
+  font-weight: 550;
+  color: #162541;
+}
+.profit .result {
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+  color: #0e1935;
+  margin-top: 9px;
+  padding-top: 18px;
+}
+.bottom .list {
+  margin: 0;
+}
+.help p {
+  margin: 6px 0 16px;
+}
+@media (max-width: 1180px) {
+  .charts {
+    grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr);
+  }
+  .metric {
+    padding: 14px;
+  }
+  .metric b {
+    font-size: 21px;
+  }
+}
+@media (max-width: 880px) {
+  .charts {
+    grid-template-columns: 100%;
+  }
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .metric {
+    padding: 12px;
+  }
+  .metric span {
+    font-size: 12px;
+    gap: 6px;
+  }
+  .metric span svg:last-child {
+    display: none;
+  }
+  .metric b {
+    font-size: 19px;
+  }
+  .trendPanel {
+    padding: 14px;
+  }
+  .trend {
+    margin-left: 42px;
+    height: 150px;
+  }
+  .trend > span {
+    text-indent: -41px;
+    font-size: 9px;
+  }
+  .point small {
+    font-size: 9px;
+  }
+  .keys {
+    gap: 8px;
+  }
+  .keys span {
+    font-size: 11px;
+  }
+  .dial {
+    margin: 15px 0;
+  }
+  .title .tools {
+    gap: 6px;
+  }
+  .title .tabs button {
+    min-width: 0;
+  }
+  .title .tools button {
+    font-size: 12px;
+    padding: 9px;
+  }
+  .dial > div {
+    max-width: 140px;
+  }
+}
+.barItem {
+  margin-top: 16px;
+  font-size: 13px;
+}
+.barItem > div + div {
+  background: #e9effc;
+  border-radius: 8px;
+  margin-top: 7px;
+}
+.barItem i {
+  display: block;
+  background: #4564eb;
+  border-radius: 8px;
+  height: 7px;
+}
