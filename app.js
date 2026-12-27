@@ -30,7 +30,8 @@ import {
   confirmed,
   stockUse,
 } from "./model.js";
-let limited = false,
+let actor,
+  limited = false,
   access = [],
   returnTo,
   accountTab = "Named",
@@ -88,6 +89,10 @@ async function post(path, body, after, msg) {
     busy = false;
   }
 }
+document.addEventListener("input", () => {
+  const e = $("#error");
+  if (e?.textContent) e.textContent = "";
+});
 document.addEventListener(
   "invalid",
   (e) => {
@@ -112,12 +117,13 @@ async function api(path, body) {
       ? {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
+          body: JSON.stringify({ ...body, actor }),
         }
       : {},
   );
   const result = await r.json();
   if (!r.ok) throw Error(result);
+  actor = result?.actor;
   limited = result?.role === "staff";
   access = result?.access || [];
   data = result?.data;
@@ -133,6 +139,11 @@ function auth(register = false) {
   async function enter(path, body) {
     try {
       await api(path, body);
+      search = "";
+      accountTab = "Named";
+      quoteTab = "Pending";
+      from = to = null;
+      reportType = "Sales";
       page = "Dashboard";
       render();
     } catch (e) {
@@ -149,16 +160,26 @@ function auth(register = false) {
   $("#sample").onclick = () => enter("demo", {});
 }
 async function logout() {
-  await api("logout", {});
-  auth();
+  try {
+    await api("logout", {});
+    cart = null;
+    modal.innerHTML = "";
+    document.body.classList.remove("open");
+    auth();
+  } catch (e) {
+    fail(e.message);
+  }
 }
 api("session")
   .then(() => (data ? render() : auth()))
-  .catch((e) => toast(e.message));
+  .catch((e) => {
+    auth();
+    fail(e.message);
+  });
 import { sum, round, active, paid, due } from "./model.js";
 let period = 7,
   search = "",
-  filter = "",
+  quoteTab = "Pending",
   busy = false;
 const money = (n) =>
   "Rs " + n.toLocaleString("en-US", { maximumFractionDigits: 2 });
@@ -205,7 +226,8 @@ const actions = {
   menu: () => document.body.classList.toggle("open"),
   page: (p) => {
     page = p;
-    search = filter = "";
+    search = "";
+    quoteTab = "Pending";
     document.body.classList.remove("open");
     render();
     window.scrollTo(0, 0);
@@ -216,6 +238,7 @@ const actions = {
   },
 };
 document.addEventListener("click", (e) => {
+  if ($("#matches") && !e.target.closest(".buyer")) $("#matches").hidden = true;
   const el = e.target.closest("[data-action]");
   if (!el || busy) return;
   const [key, ...args] = el.dataset.action.split(":");
@@ -435,7 +458,13 @@ Object.assign(actions, {
               .filter((c) => c.opening)
               .map((c) => [
                 esc(c.name),
-                money(c.opening - sum(c.recoveries || [], (p) => p.amount)),
+                money(
+                  c.opening -
+                    sum(
+                      (c.recoveries || []).filter(confirmed),
+                      (p) => p.amount,
+                    ),
+                ),
               ]),
           ),
       );
@@ -452,6 +481,20 @@ Object.assign(actions, {
       `<div class="help"><b>Net sales</b><p>Orders and counter sales after discounts, by creation date. Includes unpaid work. Excludes cancelled orders and all quotations.</p><b>Collections</b><p>Confirmed payments by receipt date, including advances and recoveries. Existing receipts from the previous version are treated as confirmed.</p><b>Outstanding</b><p>All unpaid orders and opening balances today, less receipts. Production and low stock also show current counts.</p><b>Expenses & estimated result</b><p>Sales less recorded direct costs, operating expenses and salaries paid during the period. Avoid entering payroll or material costs again as expenses. Missing costs can overstate profit.</p><b>Period</b><p>Calendar days including today, compared with the previous equal period. Older records without channel labels count as workshop orders. Select a day in the chart to see its transactions.</p></div>`,
     ),
 });
+// Put a printable copy in normal page flow so long dialogs can span pages.
+window.addEventListener("beforeprint", () => {
+  if (!modal.open) return;
+  document.getElementById("printDocument")?.remove();
+  const paper = document.createElement("div");
+  paper.id = "printDocument";
+  for (const el of modal.children) paper.append(el.cloneNode(true));
+  for (const el of paper.querySelectorAll("button, .tools, #error, .internal"))
+    el.remove();
+  document.body.append(paper);
+});
+window.addEventListener("afterprint", () =>
+  document.getElementById("printDocument")?.remove(),
+);
 modal.oncancel = (e) => {
   if (returnTo) {
     e.preventDefault();
@@ -486,8 +529,8 @@ async function save(fn, after) {
     await api("save", { data: copy, rev });
     modal.close();
     render();
-    toast("Changes saved");
     after?.();
+    toast("Changes saved");
   } catch (e) {
     fail(e.message);
   } finally {
@@ -523,7 +566,12 @@ function values(form) {
   const obj = Object.fromEntries(new FormData(form));
   for (const el of form.elements)
     if (el.name)
-      obj[el.name] = el.type === "number" ? +el.value : el.value.trim();
+      obj[el.name] =
+        el.type === "checkbox"
+          ? el.checked
+          : el.type === "number"
+            ? +el.value
+            : el.value.trim();
   return obj;
 }
 function edit(title, fields, fn, after, label = "Save") {
@@ -576,7 +624,7 @@ const balance = (c) =>
         active(data).filter((o) => o.customer === c.id),
         due,
       ) -
-      sum(c.recoveries || [], (r) => r.amount),
+      sum((c.recoveries || []).filter(confirmed), (r) => r.amount),
   );
 function record(k, id, title, fields, validate, after) {
   const x = find(k, id) || {};
@@ -599,13 +647,20 @@ function record(k, id, title, fields, validate, after) {
 Object.assign(actions, {
   item: (id, after) => {
     const s = find("stock", id) || {};
+    let code = +id || next(data.stock);
+    while (
+      data.stock.some(
+        (x) => x.id !== +id && x.sku?.toLowerCase() === "wf" + code,
+      )
+    )
+      code++;
     record(
       "stock",
       id,
       id ? "Edit item" : "Add item",
       (x) =>
         options("type", "Type", ["Product", "Material", "Service"], x.type) +
-        field("sku", "SKU / code", x.sku || "WF" + next(data.stock)) +
+        field("sku", "SKU / code", x.sku || "WF" + code) +
         options(
           "unit",
           "Billing unit",
@@ -713,7 +768,15 @@ Object.assign(actions, {
       (x) =>
         field("phone", "Phone", x.phone, "tel", "optional") +
         num("opening", "Opening balance", x.opening),
-      null,
+      (d, v) =>
+        check(
+          v.opening >=
+            sum(
+              (find("customers", id)?.recoveries || []).filter(confirmed),
+              (p) => p.amount,
+            ),
+          "Opening balance must cover receipts already recorded.",
+        ),
       after,
     ),
   lookup: () => {
@@ -912,7 +975,7 @@ function lineEditor(l, j) {
   if (cart.quoteId)
     return `<p>${esc(l.name)} · ${l.qty} ${esc(l.unit)} · ${money(l.qty * l.rate)}</p>`;
   return `<section class="lineEditor" data-index="${j}"><div class="row"><strong>${esc(s.name)}</strong>${btn("Remove", "remove:" + j, "x", "plain")}</div>
- <small>${[s.category, s.type, s.thickness, s.unit, s.width && s.length ? s.width + " × " + s.length + " ft" : "", s.notes, s.type !== "Service" && !limited ? "Available " + available(data, s) : ""].filter(Boolean).map(esc).join(" · ")}</small>
+ <small>${[s.category, s.type, s.thickness, s.unit, s.width && s.length ? s.width + " × " + s.length + " ft" : "", s.notes, s.type !== "Service" ? "Available " + (limited ? s.available : available(data, s)) : "", l.cut && !l.external ? "Stock use estimated by area" : ""].filter(Boolean).map(esc).join(" · ")}</small>
  <div class="fields">
  ${
    s.unit === "sheet"
@@ -999,10 +1062,12 @@ function checkout() {
  <div class="fields">${quick ? "" : date("due", quote ? "Valid until" : "Pickup date", c.due)}${limited ? "" : field("discount", "Discount", c.discount, "number", c.quoteId ? "readonly" : "")}${optional("notes", "Short note", c.notes)}</div>
  <button class="primary wide">${quote ? "Review quotation" : quick ? "Review & pay" : c.quoteId ? "Review approval" : "Review order"} ${icon("arrow-right")}</button></div></form>`,
   );
+  if (c.quoteId) returnTo = () => actions.quote(c.quoteId);
   const f = $("#cart");
   f.oninput = (e) => {
     if (e.target.id === "buyerSearch") {
       c.customer = 0;
+      $(".buyer>small")?.remove();
       customerMatches(e.target.value);
     }
     if (e.target.id === "productSearch") {
@@ -1088,6 +1153,7 @@ function review() {
  <form id="cart">${collect ? `${field("amount", sale ? "Payment amount" : "Advance received", c.amount, "number", !c.customer ? "readonly" : "")}${options("method", "Method", methods, c.method)}<div class="row wide"><span>Balance <b id="remaining"></b></span>${c.customer ? btn("Pay in full", "full") : ""}</div><label class="check wide" id="confirmLabel"><input type="checkbox" id="confirmed">I confirm this payment was received</label>${!c.customer ? '<p class="wide">For credit, edit details and select a saved customer.</p>' : ""}` : ""}
  <button class="primary">${quote ? "Save pending quotation" : sale ? "Complete sale" : c.quoteId ? "Approve & create order" : "Create order"}</button></form><span hidden id="bill"></span>`,
   );
+  returnTo = checkout;
   const form = $("#cart");
   function update() {
     syncCart();
@@ -1256,7 +1322,7 @@ const totals = (o) =>
   `<div class="summary"><span>Net sales<b>${money(total(o))}</b></span><span>Paid<b>${money(paid(o))}</b></span><span>Outstanding<b>${money(due(o))}</b></span></div>`;
 const details = (
   o,
-) => `<section class="document"><p>${fmt(o.date)} · ${badge(o.status)} · ${settlement(o)}</p><p>${esc(o.notes)}</p>${lineTable(o)}<p>Discount ${money(o.discount)}</p>${totals(o)}
+) => `<section class="document"><p>${fmt(o.date)} · ${badge(o.status)} · ${settlement(o)}</p><p>${esc(o.notes)}</p>${lineTable(o)}<p>Discount ${money(o.discount)}</p>${o.status === "Cancelled" ? "<p>Cancelled · excluded from totals</p>" : totals(o)}
 ${
   o.payments.length
     ? table(
@@ -1302,7 +1368,11 @@ function customers() {
                 orders.length,
                 money(sum(orders, total)),
                 money(
-                  sum(orders, paid) + sum(c.recoveries || [], (p) => p.amount),
+                  sum(orders, paid) +
+                    sum(
+                      (c.recoveries || []).filter(confirmed),
+                      (p) => p.amount,
+                    ),
                 ),
                 money(balance(c)),
                 btn("Edit", "person:" + c.id, "", "link"),
@@ -1333,6 +1403,9 @@ function paymentForm(title, limit, fn, after) {
     after,
     "Record payment",
   );
+  $("dialog form").oninput = (e) => {
+    if (e.target.name !== "confirm") $("dialog [name=confirm]").checked = false;
+  };
   returnTo = after;
 }
 Object.assign(actions, {
@@ -1346,7 +1419,9 @@ Object.assign(actions, {
       orders = data.orders.filter((o) => o.customer === c.id),
       live = orders.filter((o) => o.status !== "Cancelled"),
       quotes = data.quotes.filter((q) => q.customer === c.id);
-    const receipts = sum(live, paid) + sum(c.recoveries || [], (p) => p.amount);
+    const receipts =
+      sum(live, paid) +
+      sum((c.recoveries || []).filter(confirmed), (p) => p.amount);
     show(
       c.name,
       `<div class="statement"><p>${esc(data.name)} · Customer statement · ${fmt(day())}</p><p>${esc(c.phone)} · Opening ${money(c.opening)}</p>
@@ -1356,7 +1431,9 @@ Object.assign(actions, {
    (c.recoveries || []).length
      ? table(
          ["Opening balance recovery", "Received"],
-         c.recoveries.map((r) => [fmt(r.date), money(r.amount)]),
+         c.recoveries
+           .filter(confirmed)
+           .map((r) => [fmt(r.date), money(r.amount)]),
        )
      : ""
  }
@@ -1428,6 +1505,11 @@ Object.assign(actions, {
       },
       () => actions.account(id),
     ),
+  quoteFilter: (t) => {
+    quoteTab = t;
+    search = "";
+    render();
+  },
   quote: (id) => {
     const q = find("quotes", id);
     show(
@@ -1495,8 +1577,19 @@ Object.assign(pages, {
     "file-text",
     () =>
       list(
-        "Quotations",
-        "",
+        "Quotation queue",
+        btn(
+          "Pending",
+          "quoteFilter:Pending",
+          "",
+          quoteTab === "Pending" ? "primary" : "",
+        ) +
+          btn(
+            "Approved",
+            "quoteFilter:Approved",
+            "",
+            quoteTab === "Approved" ? "primary" : "",
+          ),
         [
           "Quotation",
           "Customer",
@@ -1507,17 +1600,24 @@ Object.assign(pages, {
           "",
         ],
         data.quotes
-          .filter((o) => match(customer(o), items(o)))
+          .filter(
+            (o) =>
+              (quoteTab === "Pending"
+                ? o.status === "Pending"
+                : o.status !== "Pending") && match(o.id, customer(o), items(o)),
+          )
           .map((o) => [
             btn("#" + o.id, "quote:" + o.id, "", "link"),
             customer(o),
             items(o),
             money(total(o)),
             fmt(o.due),
-            o.status,
-            o.status === "Pending" && o.due >= day()
-              ? btn("Review approval", "convert:" + o.id)
-              : "—",
+            o.status === "Pending" && o.due < day() ? "Expired" : o.status,
+            o.orderId
+              ? btn("Order #" + o.orderId, "order:" + o.orderId, "", "link")
+              : o.status === "Pending" && o.due >= day()
+                ? btn("Review approval", "convert:" + o.id)
+                : "—",
           ]),
       ),
   ],
@@ -1543,7 +1643,7 @@ actions.job = (id) => {
     again = modal.open ? () => actions.order(id, back) : null;
   edit(
     "Job #" + id,
-    `<p class="wide">${customer(o)} · ${items(o)}</p>` +
+    `<div class="wide"><p>${customer(o)} · ${items(o)}</p>${lineTable(o)}<p>Bill ${money(round(total(o) + o.discount))} · Discount ${money(o.discount)} · Direct cost ${money(sum(o.lines, (l) => l.jobCost ?? stockUse(l) * (l.cost || 0)))}</p>${totals(o)}</div>` +
       options("status", "Production stage", statuses, o.status) +
       pick("staff", "Operator", "staff", o.staff, "Unassigned") +
       date("due", "Due date", o.due) +
@@ -1733,11 +1833,12 @@ pages.Payroll = [
     '<section class="card list">' +
     head("Staff advances", btn("Give advance", "advance", "plus")) +
     table(
-      ["Date", "Employee", "Amount"],
+      ["Date", "Employee", "Amount", "Note"],
       data.advances.map((a) => [
         fmt(a.date),
         name("staff", a.staff),
         money(a.amount),
+        esc(a.note),
       ]),
     ) +
     "</section>",
@@ -1745,7 +1846,10 @@ pages.Payroll = [
 actions.advance = () =>
   edit(
     "New advance",
-    pick("staff", "Employee", "staff") + date() + num("amount", "Advance paid"),
+    pick("staff", "Employee", "staff") +
+      date() +
+      num("amount", "Advance paid") +
+      optional("note", "Note"),
     (d, v) => {
       check(v.staff && v.amount > 0, "Select employee and enter amount.");
       d.advances.unshift(v);

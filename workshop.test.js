@@ -63,3 +63,172 @@ test("owner sessions are isolated and stale submissions cannot overwrite data", 
   await request("logout", a, {});
   assert.equal(await (await request("session", a)).json(), null);
 });
+import {
+  day,
+  createTicket,
+  priceLine,
+  demo,
+  serviceTypes,
+  catalogItems,
+  summarize,
+  total,
+} from "./model.js";
+test("reference services, billing modes and fractional stock use the quoted units", () => {
+  const d = demo();
+  assert.deepEqual(serviceTypes, [
+    "Fiber Laser Cutting",
+    "CO2 Laser Cutting",
+    "CNC Wood Router",
+    "Fiber Marking",
+    "CNC Bending",
+    "Modification",
+  ]);
+  for (const s of catalogItems(d).filter((s) => s.id < 0))
+    assert.equal(priceLine(s, { qty: 1, rate: 90 }).rate, 90);
+  const sheet = d.stock[8],
+    hardware = d.stock.at(-1);
+  const l = priceLine(sheet, {
+    cut: true,
+    width: 2,
+    length: 4,
+    count: 2,
+    rate: 260,
+  });
+  assert.equal(l.stockQty, 0.5);
+  const sale = createTicket(d, {
+    kind: "Sale",
+    discount: 20,
+    amount: 12500,
+    confirmed: true,
+    method: "Cash",
+    lines: [
+      l,
+      { item: sheet.id, qty: 1, rate: 8200 },
+      { item: hardware.id, qty: 2, rate: 80 },
+    ],
+  });
+  assert.equal(total(sale), 12500);
+  assert.equal(available(d, sheet), 3.5);
+  assert.equal(available(d, hardware), 98);
+  assert.equal(sale.customer, 0);
+  assert.throws(
+    () =>
+      priceLine(sheet, { cut: true, width: 5, length: 5, count: 1, rate: 260 }),
+    /fit/,
+  );
+  assert.equal(
+    priceLine(sheet, { qty: 1, external: true, rate: 0 }).stockQty,
+    0,
+  );
+});
+test("approval converts only once. Confirmed receipts, incurred job costs and period results stay separate", () => {
+  const d = empty("Example");
+  d.customers.push({ id: 1, name: "Buyer", phone: "123", opening: 250 });
+  const draft = {
+    kind: "Quotation",
+    customer: 1,
+    discount: 50,
+    due: day(3),
+    lines: [{ item: -3, qty: 1, rate: 1000, jobCost: 300 }],
+  };
+  const q = createTicket(d, draft);
+  const today = () => summarize(d, day(), day());
+  assert.equal(today().profit, 0);
+  assert.equal(today().sales, 0);
+  assert.equal(d.orders.length, 0);
+  const input = {
+    kind: "Order",
+    quoteId: q.id,
+    customer: 1,
+    due: day(2),
+    amount: 400,
+    method: "Cash",
+  };
+  assert.throws(() => createTicket(d, input), /Confirm/);
+  assert.equal(q.status, "Pending");
+  const o = createTicket(d, { ...input, confirmed: true });
+  assert.throws(() => createTicket(d, input), /valid quotes/);
+  d.expenses.push({ date: day(), amount: 100 });
+  d.payroll.push({
+    paid: day(),
+    salary: 75,
+    bonus: 0,
+    deduction: 0,
+    advance: 0,
+  });
+  o.payments.push({ date: day(), amount: 150, confirmed: false });
+  assert.equal(due(o), 550);
+  assert.equal(today().collections, 400);
+  assert.equal(today().outstanding, 800);
+  assert.equal(today().sales, 950);
+  assert.equal(today().profit, 475);
+  assert.equal(summarize(d, day(-1), day(-1)).sales, 0);
+});
+test("staff access can only submit jobs, cannot see costs or change receipts and can be revoked", async (t) => {
+  const origin = "http://127.0.0.1:31487";
+  const proc = spawn(process.execPath, ["server.js"], {
+    env: { ...process.env, DB_FILE: ":memory:", PORT: "31487" },
+  });
+  t.after(() => proc.kill());
+  await new Promise((resolve, reject) => {
+    proc.stdout.once("data", resolve);
+    proc.once("exit", () => reject(Error("test port unavailable")));
+  });
+  const call = (path, cookie = "", body) =>
+    fetch(origin + "/api/" + path, {
+      headers: { origin, cookie, "Content-Type": "application/json" },
+      method: body ? "POST" : "GET",
+      body: body && JSON.stringify(body),
+    });
+  const login = async (path, body) => {
+    const r = await call(path, "", body);
+    assert.equal(r.status, 200);
+    return r.headers.get("set-cookie").split(";")[0];
+  };
+  const a = await login("demo", {});
+  const creds = {
+    staffId: 1,
+    email: "staff@example.invalid",
+    password: "onlyInMemory",
+  };
+  assert.equal((await call("access", a, creds)).status, 200);
+  const s = await login("login", creds);
+  const session = async (token) => (await call("session", token)).json();
+  const view = await session(s);
+  assert.equal(view.role, "staff");
+  assert.equal(view.data.orders.length, 0);
+  assert.equal(view.data.staff.length, 0);
+  assert.equal(view.data.expenses.length, 0);
+  assert.equal(view.data.stock[0].cost, undefined);
+  assert.equal((await call("save", s, view)).status, 403);
+  assert.notEqual((await call("access", s, creds)).status, 200);
+  const ticket = {
+    kind: "Order",
+    due: day(2),
+    amount: 40,
+    confirmed: true,
+    method: "Cash",
+    discount: 5,
+    newCustomer: { name: "Example", phone: "1234" },
+    lines: [{ item: 1, qty: 2, rate: 1, jobCost: 1 }],
+  };
+  const response = await call("ticket", s, { rev: view.rev, ticket });
+  assert.equal(response.status, 200);
+  const { data } = await response.json();
+  assert.equal(data.orders.length, 1);
+  assert.equal(data.orders[0].payments.length, 0);
+  assert.equal(data.orders[0].lines[0].cost, undefined);
+  assert.equal(total(data.orders[0]), 600);
+  const admin = await session(a);
+  admin.data.orders[0].payments.push({
+    date: day(),
+    amount: 55,
+    method: "Cash",
+  });
+  assert.equal((await call("save", a, admin)).status, 400);
+  assert.equal(
+    (await call("access", a, { staffId: 1, revoke: true })).status,
+    200,
+  );
+  assert.equal(await session(s), null);
+});

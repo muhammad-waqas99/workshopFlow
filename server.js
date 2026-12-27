@@ -2,7 +2,18 @@ import { createServer } from "node:http";
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { empty, demo, createTicket } from "./model.js";
+import {
+  empty,
+  demo,
+  createTicket,
+  day,
+  due,
+  paid,
+  sum,
+  confirmed,
+  methods,
+  available,
+} from "./model.js";
 
 const db = new DatabaseSync(process.env.DB_FILE || "workshopFlow.db");
 db.exec(`CREATE TABLE IF NOT EXISTS owners(id INTEGER PRIMARY KEY,email TEXT UNIQUE,salt TEXT,hash TEXT,data TEXT,rev INTEGER DEFAULT 1);
@@ -10,6 +21,14 @@ CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,ownerId INTEGER,expir
 db.exec(
   "CREATE TABLE IF NOT EXISTS staffAccess(ownerId INTEGER,staffId INTEGER,email TEXT UNIQUE,salt TEXT,hash TEXT,PRIMARY KEY(ownerId,staffId)); CREATE TABLE IF NOT EXISTS limitedSessions(token TEXT PRIMARY KEY,staffId INTEGER)",
 );
+const identity = (user) => user.id + "/" + (user.staffId || "admin");
+const validReceipt = (p) =>
+  p.confirmed === true &&
+  Number.isFinite(p.amount) &&
+  p.amount > 0 &&
+  methods.includes(p.method) &&
+  /^\d{4}-\d{2}-\d{2}$/.test(p.date) &&
+  p.date <= day();
 function staffView(d, id) {
   return {
     ...empty(d.name),
@@ -38,6 +57,13 @@ function staffView(d, id) {
         category,
         thickness,
         sku,
+        available:
+          type === "Service"
+            ? undefined
+            : available(
+                d,
+                d.stock.find((s) => s.id === id),
+              ),
       }),
     ),
     customers: d.customers.map(({ id, name, phone }) => ({ id, name, phone })),
@@ -112,6 +138,16 @@ createServer(async (req, res) => {
           return reply(413, "Local workspace limit reached");
       }
       const body = JSON.parse(raw);
+      user = current();
+      if (
+        user &&
+        body.actor &&
+        identity(user) !== body.actor &&
+        ["/api/save", "/api/access", "/api/ticket", "/api/logout"].includes(
+          path,
+        )
+      )
+        return reply(409, "The signed-in account changed. Reload the page.");
       if (path === "/api/logout") {
         db.prepare("DELETE FROM sessions WHERE token=?").run(token);
         res.setHeader(
@@ -250,6 +286,7 @@ createServer(async (req, res) => {
           if (
             !Array.isArray(d?.orders) ||
             d.orders.length !== old.orders.length ||
+            new Set(d.orders.map((o) => o.id)).size !== old.orders.length ||
             JSON.stringify(d.quotes) !== JSON.stringify(old.quotes)
           )
             return reply(400, "Create orders and quotations through checkout.");
@@ -259,12 +296,18 @@ createServer(async (req, res) => {
               !prev ||
               JSON.stringify(o.lines) !== JSON.stringify(prev.lines) ||
               o.discount !== prev.discount ||
+              o.date !== prev.date ||
+              o.createdBy !== prev.createdBy ||
+              (o.status === "Cancelled" && paid(o) > 0) ||
               o.customer !== prev.customer ||
               o.payments.length < prev.payments.length ||
               o.payments.some((p, i) =>
                 i < prev.payments.length
                   ? JSON.stringify(p) !== JSON.stringify(prev.payments[i])
-                  : p.confirmed !== true || !(p.amount > 0),
+                  : !validReceipt(p) ||
+                    due(o) < 0 ||
+                    o.status === "Cancelled" ||
+                    p.date < o.date,
               )
             )
               return reply(
@@ -274,10 +317,16 @@ createServer(async (req, res) => {
           }
           for (const c of d.customers) {
             const prev = old.customers.find((x) => x.id === c.id);
+            const before = prev?.recoveries || [],
+              after = c.recoveries || [];
             if (
-              (c.recoveries || [])
-                .slice(prev?.recoveries?.length || 0)
-                .some((p) => p.confirmed !== true)
+              after.length < before.length ||
+              after.some((p, i) =>
+                i < before.length
+                  ? JSON.stringify(p) !== JSON.stringify(before[i])
+                  : !validReceipt(p),
+              ) ||
+              sum(after.filter(confirmed), (p) => p.amount) > (c.opening || 0)
             )
               return reply(400, "Confirm the receipt first.");
           }
@@ -305,6 +354,7 @@ createServer(async (req, res) => {
       200,
       user
         ? {
+            actor: identity(user),
             role: user.staffId ? "staff" : "admin",
             access: user.staffId
               ? []

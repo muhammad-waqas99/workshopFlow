@@ -1215,6 +1215,9 @@ td .badge {
   padding: 0;
   max-width: 100%;
 }
+.point:not(:only-of-type) {
+  max-width: min(100%, 64px);
+}
 .point:first-of-type:not(:only-of-type) {
   clip-path: inset(-10px -250px -40px 20%);
 }
@@ -1422,4 +1425,32 @@ td .badge {
   background: #4564eb;
   border-radius: 8px;
   height: 7px;
+}
+
+#printDocument {
+  display: none;
+}
+@media print {
+  body:has(#printDocument) dialog,
+  .internal {
+    display: none !important;
+  }
+  #printDocument {
+    display: block;
+    color: #161b2d;
+  }
+  #printDocument .accountOrder {
+    break-inside: avoid;
+  }
+  #printDocument .scroll {
+    overflow: visible;
+    max-height: none;
+  }
+  #printDocument h2 {
+    break-after: avoid;
+  }
+  #printDocument table {
+    min-width: 0;
+    width: 100%;
+  }
 }
