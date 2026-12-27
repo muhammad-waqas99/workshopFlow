@@ -6,6 +6,8 @@ Local workshop management for CNC, laser, modification jobs and counter sales. E
 
 With Node.js 24 and the locked npm dependencies available, run `npm start`. Open [WorkshopFlow](http://127.0.0.1:3000/). The server listens on loopback. Use `PORT` to change the port and `DB_FILE` to choose a local database. The default file is `workshopFlow.db`. Keep database files out of source control.
 
+[Review notes](reviewNotes.md) cover manual WhatsApp drafts, team receipts, custom catalog labels, partial salary payments and acceptance scenarios.
+
 ## Workflow
 
 - Use Catalog or Inventory to add items. A sheet has its own width, length, full rate and rate per square foot. Hardware uses pieces. Use Restock for new purchases. Editing total received corrects cumulative quantity.
