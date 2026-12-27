@@ -246,11 +246,13 @@ try {
   await click("advance");
   await fill("amount", "200");
   await fill("note", "Travel");
+  await p.check("[name=confirmed]");
   await submit();
   await click("salary");
   await fill("advance", "200");
   await submit();
   await click("salaryPaid:1");
+  await p.check("[name=confirmed]");
   await submit();
   assert.ok((await get()).payroll[0].paid);
   assert.match(await p.locator("#view").innerText(), /Travel/);

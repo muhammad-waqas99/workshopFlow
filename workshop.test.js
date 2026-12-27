@@ -220,6 +220,41 @@ test("staff access can only submit jobs, cannot see costs or change receipts and
   assert.equal(data.orders[0].lines[0].cost, undefined);
   assert.equal(total(data.orders[0]), 600);
   const admin = await session(a);
+  const entry = {
+    action: "advance",
+    staff: 1,
+    amount: 500,
+    method: "Cash",
+    date: day(),
+    confirmed: true,
+  };
+  assert.equal(
+    (await call("payroll", s, { rev: admin.rev, entry })).status,
+    403,
+  );
+  assert.equal(
+    (
+      await call("payroll", a, {
+        rev: admin.rev,
+        entry: { ...entry, confirmed: false },
+      })
+    ).status,
+    400,
+  );
+  const fake = structuredClone(admin);
+  fake.data.advances.push(entry);
+  assert.equal((await call("save", a, fake)).status, 400);
+  assert.equal(
+    (await call("payroll", a, { rev: admin.rev, entry })).status,
+    200,
+  );
+  assert.equal(
+    (await call("payroll", a, { rev: admin.rev, entry })).status,
+    409,
+  );
+  assert.deepEqual((await session(s)).data.advances, []);
+  assert.equal((await session(a)).data.advances.length, 1);
+
   admin.data.orders[0].payments.push({
     date: day(),
     amount: 55,
@@ -287,4 +322,72 @@ test("outstanding at a period end ignores later receipts and cancelled invoices"
   assert.equal(summarize(d, day(-1), day(-1)).outstanding, 1050);
   assert.equal(summarize(d, day(), day()).outstanding, 400);
   assert.equal(summarize(d, day(), day()).collections, 650);
+});
+
+import { recipientNumber, chatLink } from "./sharing.js";
+import { advancesFor, postPayroll, salaryDue, salaryStatus } from "./model.js";
+test("recipient validation handles local and international formats, rejects mismatches and empty contacts", () => {
+  assert.equal(
+    recipientNumber("03001234567", "+92 300 1234567"),
+    "923001234567",
+  );
+  assert.equal(
+    recipientNumber("001 202 555 0106", "+1-202-555-0106"),
+    "12025550106",
+  );
+  assert.throws(() => recipientNumber("03001234567", "03001234567"));
+  assert.throws(() => recipientNumber("03001234567", "+92 301 1234567"));
+  assert.throws(() => recipientNumber("", "+12025550106"));
+  assert.throws(() => recipientNumber("", "123", true));
+  assert.throws(() => recipientNumber("", "https://wa.me/123", true));
+  const number = recipientNumber("", "+1 202 555 0106", true);
+  assert.equal(
+    new URL(chatLink(number, "Buyer & Co #4")).searchParams.get("text"),
+    "Buyer & Co #4",
+  );
+});
+test("salary and advance posting enforces confirmation and limits partial payments and recovery", () => {
+  const d = empty("Test");
+  d.staff.push({ id: 1, name: "Sample", salary: 40000 });
+  const advance = {
+    action: "advance",
+    staff: 1,
+    date: day(),
+    amount: 5000,
+    method: "Cash",
+  };
+  assert.throws(() => postPayroll(d, advance));
+  postPayroll(d, { ...advance, confirmed: true });
+  const run = {
+    action: "run",
+    month: "2026-08",
+    bonus: 2000,
+    staff: 1,
+    deduction: 0,
+    advance: 5000,
+  };
+  const p = postPayroll(d, run);
+  assert.equal(advancesFor(d, 1).balance, 0);
+  assert.equal(salaryStatus(p), "Unpaid");
+  assert.throws(() => postPayroll(d, run));
+  assert.throws(() => postPayroll(d, { ...run, month: "2026-09" }));
+  const part = {
+    action: "payment",
+    id: p.id,
+    date: day(),
+    method: "Cash",
+    amount: 10000,
+  };
+  assert.throws(() => postPayroll(d, part));
+  part.confirmed = true;
+  postPayroll(d, part);
+  assert.equal(salaryStatus(p), "Part paid");
+  assert.equal(salaryDue(p), 27000);
+  assert.throws(() => postPayroll(d, { ...part, amount: 28000 }));
+  postPayroll(d, { ...part, amount: 27000 });
+  assert.equal(salaryStatus(p), "Paid");
+  assert.equal(p.paid, day());
+  assert.throws(() => postPayroll(d, part));
+  assert.equal(summarize(d, day(), day()).salaries, 37000);
+  assert.equal(summarize(d, day(), day()).profit, -42000);
 });

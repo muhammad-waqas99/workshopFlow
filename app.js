@@ -1916,7 +1916,7 @@ pages.Team = [
       data.staff
         .filter((s) => match(s.name, s.role))
         .map((s) => [
-          esc(s.name),
+          btn(esc(s.name), "employeeLedger:" + s.id, "", "link"),
           esc(s.role),
           money(s.salary),
           btn("Edit", "employee:" + s.id),
@@ -1939,6 +1939,70 @@ actions.employee = (id) =>
       optional("phone", "Phone", x.phone) +
       num("salary", "Monthly salary", x.salary),
   );
+import {
+  salaryPayments,
+  salaryPaid,
+  salaryDue,
+  salaryStatus,
+  advancesFor,
+} from "./model.js";
+const employeeName = (r) =>
+  esc(r.employeeName || find("staff", r.staff)?.name || "Employee");
+const slipAction = (p) =>
+  btn("Payslip", "payslip:" + p.id, "file-text", "link");
+const receiptAction = (r, i) =>
+  btn("Receipt", "teamReceipt:advance:" + i, "file-text", "link");
+const paymentRows = (p) =>
+  salaryPayments(p).map((r, i) => [
+    fmt(r.date),
+    esc(r.method || "—"),
+    money(r.amount),
+    btn(
+      "Receipt",
+      "teamReceipt:payment:" + p.id + ":" + i,
+      "file-text",
+      "link",
+    ),
+  ]);
+const payRow = (p) => {
+  const last = salaryPayments(p)
+    .map((r) => r.date)
+    .sort()
+    .at(-1);
+  return [
+    p.month,
+    employeeName(p),
+    money(p.salary),
+    money(p.advance),
+    money(net(p)),
+    money(salaryPaid(p)),
+    money(salaryDue(p)),
+    esc(salaryStatus(p)) +
+      "<small>" +
+      (last ? "Last paid " + fmt(last) : "—") +
+      "</small>",
+    slipAction(p) +
+      (salaryDue(p) > 0 ? btn("Pay", "salaryPaid:" + p.id, "banknote") : ""),
+  ];
+};
+const advanceTable = (id) =>
+  table(
+    ["Date", "Employee", "Paid via", "Amount", "Note", ""],
+    data.advances
+      .map((a, i) =>
+        !confirmed(a) || (id && +a.staff !== +id)
+          ? null
+          : [
+              fmt(a.date),
+              employeeName(a),
+              esc(a.method || "—"),
+              money(a.amount),
+              esc(a.note),
+              receiptAction(a, i),
+            ],
+      )
+      .filter(Boolean),
+  );
 pages.Payroll = [
   "wallet",
   () =>
@@ -1949,157 +2013,245 @@ pages.Payroll = [
         "Month",
         "Employee",
         "Base",
-        "Bonus / OT",
-        "Deduction",
-        "Advance",
-        "Net",
+        "Advance deducted",
+        "Net payable",
+        "Paid",
+        "Due",
         "Status",
-        "Payslip",
+        "",
       ],
       data.payroll
-        .filter((p) => match(p.month, name("staff", p.staff)))
-        .map((p) => [
-          p.month,
-          name("staff", p.staff),
-          money(p.salary),
-          money(p.bonus),
-          money(p.deduction),
-          money(p.advance),
-          money(net(p)),
-          p.paid ? "Paid" : btn("Mark paid", "salaryPaid:" + p.id),
-          btn("Payslip", "payslip:" + p.id, "printer", "link"),
-        ]),
+        .filter((p) => match(p.month, employeeName(p), salaryStatus(p)))
+        .map(payRow),
     ) +
     '<section class="card list">' +
-    head("Advance balances") +
+    head("Advance balances", btn("Give advance", "advance", "plus")) +
     table(
-      ["Employee", "Issued", "Recovered", "Remaining"],
+      ["Employee", "Issued", "Applied to salary", "Remaining"],
       data.staff.map((s) => {
-        const issued = sum(
-            data.advances.filter((a) => +a.staff === s.id),
-            (a) => a.amount,
-          ),
-          recovered = sum(
-            data.payroll.filter((p) => +p.staff === s.id),
-            (p) => p.advance,
-          );
+        const { issued, recovered, balance } = advancesFor(data, s.id);
         return [
-          name("staff", s.id),
+          btn(esc(s.name), "employeeLedger:" + s.id, "", "link"),
           money(issued),
           money(recovered),
-          money(round(issued - recovered)),
+          money(balance),
         ];
       }),
     ) +
-    head("Staff advances", btn("Give advance", "advance", "plus")) +
-    table(
-      ["Date", "Employee", "Amount", "Note"],
-      data.advances.map((a) => [
-        fmt(a.date),
-        name("staff", a.staff),
-        money(a.amount),
-        esc(a.note),
-      ]),
-    ) +
+    head("Staff advances") +
+    advanceTable() +
     "</section>",
 ];
-actions.advance = () =>
-  edit(
-    "New advance",
-    pick("staff", "Employee", "staff") +
-      date() +
-      options("method", "Paid via", methods) +
-      num("amount", "Advance paid") +
-      optional("note", "Note"),
-    (d, v) => {
-      check(
-        v.staff && v.amount > 0 && v.date <= day(),
-        "Select an employee and enter a paid amount dated today or earlier.",
-      );
-      d.advances.unshift(v);
-    },
+actions.employeeLedger = (id) => {
+  const employee = find("staff", id);
+  const { issued, recovered, balance } = advancesFor(data, id);
+  const runs = data.payroll.filter((p) => +p.staff === +id);
+  show(
+    "Employee statement",
+    `<div class="statement employeeRecord">${head(esc(employee.name), btn("Print / Save PDF", "print", "printer"))}
+ <p>${esc(data.name)} · ${esc(employee.role)} · ${fmt(day())}</p>
+ <div class="summary"><span>Advances issued<b>${money(issued)}</b></span><span>Applied to salary<b>${money(recovered)}</b></span><span>Unrecovered<b>${money(balance)}</b></span></div>
+ ${head("Salary history")}${table(
+   ["Month", "Advance", "Net", "Paid", "Due", "Status", ""],
+   runs.map((p) => [
+     p.month,
+     money(p.advance),
+     money(net(p)),
+     money(salaryPaid(p)),
+     money(salaryDue(p)),
+     salaryStatus(p),
+     slipAction(p),
+   ]),
+ )}
+ ${head("Salary payments")}${table(["Date", "Method", "Amount", ""], runs.flatMap(paymentRows))}
+ ${head("Advances")}${advanceTable(id)}</div>`,
   );
-actions.salary = () =>
-  edit(
+};
+function payrollForm(title, fields, action, label, extra = {}) {
+  if (!data.staff.length) return fail("Add an employee in Team first.");
+  const paying = action !== "run";
+  show(
+    title,
+    `<form class="confirmMoney">${fields}${paying ? '<label class="check wide"><input type="checkbox" name="confirmed" required>I confirm this money has been paid to the employee</label>' : ""}<button class="primary">${label}</button></form>`,
+  );
+  const form = $(".confirmMoney");
+  form.oninput = (e) => {
+    if (paying && e.target.name !== "confirmed")
+      form.elements.confirmed.checked = false;
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const v = values(form);
+    if (paying && !v.confirmed)
+      return fail("Confirm the money was paid first.");
+    post(
+      "payroll",
+      { rev, entry: { ...v, action, ...extra } },
+      null,
+      paying
+        ? "Payment recorded. Receipt available in Payroll."
+        : "Salary posted. Record payment when paid.",
+    );
+  };
+  return form;
+}
+const payFields = (amount) =>
+  date("date", "Paid on") +
+  options("method", "Paid via", methods) +
+  num("amount", "Amount paid", amount);
+actions.advance = () =>
+  payrollForm(
+    "Employee advance",
+    pick("staff", "Employee", "staff") +
+      payFields(0) +
+      optional("note", "Note"),
+    "advance",
+    "Record paid advance",
+  );
+actions.salary = () => {
+  const form = payrollForm(
     "Monthly salary",
     pick("staff", "Employee", "staff") +
       field("month", "Payroll month", day().slice(0, 7), "month") +
       num("bonus", "Bonus / overtime") +
       num("deduction", "Other deductions") +
-      num("advance", "Advance recovery"),
-    (d, v) => {
-      check(
-        v.staff &&
-          !d.payroll.some((p) => p.month === v.month && +p.staff === +v.staff),
-        "Choose an employee without a run this month.",
-      );
-      v.salary = find("staff", v.staff).salary;
-      check(
-        net(v) >= 0 &&
-          v.advance <=
-            sum(
-              d.advances.filter((a) => +a.staff === +v.staff),
-              (a) => a.amount,
-            ) -
-              sum(
-                d.payroll.filter((a) => +a.staff === +v.staff),
-                (a) => a.advance,
-              ),
-        "Check net pay and outstanding advances.",
-      );
-      d.payroll.unshift({ ...v, recorded: day(), id: next(d.payroll) });
-    },
+      num("advance", "Advance to deduct") +
+      '<div class="wide salaryPreview" role="status"></div><p class="wide">Only the entered advance is applied once. Posting a salary records the expense. Payment is separate.</p>',
+    "run",
+    "Post salary",
   );
-actions.payslip = (id) => {
-  const p = find("payroll", id);
-  show(
-    "Payslip · " + p.month,
-    head(name("staff", p.staff)) +
-      table(
-        ["Component", "Amount"],
-        [
-          ["Monthly pay", money(p.salary)],
-          ["Bonus / overtime", money(p.bonus)],
-          ["Deductions", money(p.deduction)],
-          ["Advance applied", money(p.advance)],
-          ["Net payable", money(net(p))],
-        ],
-      ) +
-      head(
-        p.paid
-          ? "Paid " + fmt(p.paid) + (p.method ? " · " + esc(p.method) : "")
-          : "Unpaid",
-        btn("Print / Save PDF", "print", "printer"),
-      ),
-  );
+  if (!form) return;
+  const preview = () => {
+    const v = values(form),
+      s = find("staff", v.staff);
+    const remaining = advancesFor(data, v.staff).balance;
+    const payable = net({ ...v, salary: s.salary });
+    form.elements.advance.max = remaining;
+    $(".salaryPreview").textContent =
+      "Base " +
+      money(s.salary) +
+      " · Available advance " +
+      money(remaining) +
+      " · " +
+      (payable < 0 || v.advance > remaining
+        ? "Check deductions"
+        : "Net payable " + money(payable));
+  };
+  form.addEventListener("input", (e) => {
+    if (e.target.name === "staff") form.elements.advance.value = 0;
+    preview();
+  });
+  preview();
 };
-
 actions.salaryPaid = (id) => {
   const p = find("payroll", id);
-  if (p.paid) return fail("This salary is already paid.");
-  edit(
-    "Confirm salary payment",
+  if (salaryDue(p) <= 0) return fail("No remaining salary is due.");
+  const form = payrollForm(
+    "Record salary payment",
     '<p class="wide">' +
-      name("staff", p.staff) +
+      employeeName(p) +
       " · " +
-      esc(p.month) +
-      " · " +
-      money(net(p)) +
+      p.month +
+      " · Due " +
+      money(salaryDue(p)) +
       "</p>" +
-      date("paid", "Payment date") +
-      options("method", "Method", methods),
-    (d, v) => {
-      check(
-        !p.paid && v.paid <= day(),
-        "Use today or an earlier payment date.",
-      );
-      Object.assign(
-        d.payroll.find((r) => r.id === +id),
-        v,
-      );
-    },
-    null,
-    "Confirm paid · " + money(net(p)),
+      payFields(salaryDue(p)),
+    "payment",
+    "Confirm payment",
+    { id: p.id },
+  );
+  if (form) form.elements.amount.max = salaryDue(p);
+};
+function bindTeamShare(person, title, message, back) {
+  $("#teamShare").onclick = () =>
+    shareReview(person, [{ title, message }], back);
+}
+const teamTools = () =>
+  '<div class="tools">' +
+  btn("Print / Save PDF", "print", "printer") +
+  '<button type="button" id="teamShare">' +
+  icon("message-circle", 16) +
+  " WhatsApp</button></div>";
+actions.payslip = (id, back) => {
+  const p = find("payroll", id),
+    person = find("staff", p.staff);
+  if (back === undefined && modal.open && $(".employeeRecord"))
+    back = () => actions.employeeLedger(p.staff);
+  if (!back) back = null;
+  const title = "Payslip #" + p.id + " · " + p.month;
+  const rows = [
+    ["Monthly pay", p.salary],
+    ["Bonus / overtime", p.bonus],
+    ["Deductions", p.deduction],
+    ["Advance applied", p.advance],
+    ["Net payable", net(p)],
+    ["Paid", salaryPaid(p)],
+    ["Remaining", salaryDue(p)],
+  ];
+  show(
+    title,
+    `<div class="statement">${head(employeeName(p))}<p>${esc(data.name)} · ${salaryStatus(p)}</p>
+ ${table(
+   ["Component", "Amount"],
+   rows.map(([k, n]) => [k, money(n)]),
+ )}
+ ${salaryPayments(p).length ? table(["Paid on", "Method", "Amount", ""], paymentRows(p)) : ""}${teamTools()}</div>`,
+  );
+  returnTo = back;
+  const msg = [
+    data.name,
+    title,
+    p.employeeName || person.name,
+    salaryStatus(p),
+    ...rows.map(([label, value]) => label + " " + money(value)),
+    ...salaryPayments(p).map((r) => fmt(r.date) + " · " + money(r.amount)),
+  ].join("\n");
+  bindTeamShare(person, title, msg, () => actions.payslip(id, back));
+};
+actions.teamReceipt = (kind, id, index, previous) => {
+  const p = kind === "payment" ? find("payroll", id) : null;
+  const r = p ? salaryPayments(p)[+index] : data.advances[+id];
+  if (!r || !confirmed(r) || limited)
+    return fail("Select a confirmed payment.");
+  const person = find("staff", (p || r).staff);
+  const back = previous || (modal.open ? returnTo : null);
+  const origin =
+    previous !== undefined
+      ? previous
+      : !modal.open
+        ? null
+        : $("#teamShare") && p
+          ? () => actions.payslip(p.id, back)
+          : () => actions.employeeLedger(person.id);
+  const title =
+    (p ? "Salary payment" : "Advance") +
+    " receipt #" +
+    (r.receipt || "H" + (data.advances.length - +id));
+  const who = (p || r).employeeName || person.name;
+  const lines = [
+    ["Employee", who],
+    ["Paid on", fmt(r.date)],
+    ["Method", r.method || "—"],
+    ["Amount paid", money(r.amount)],
+    ...(p ? [["Salary month", p.month]] : r.note ? [["Note", r.note]] : []),
+  ];
+  show(
+    title,
+    `<div class="statement"><p>${esc(data.name)}</p>${table(
+      ["Payment", "Details"],
+      lines.map(([k, n]) => [k, esc(n)]),
+    )}${teamTools()}</div>`,
+  );
+  returnTo = origin;
+  bindTeamShare(
+    person,
+    title,
+    [
+      data.name,
+      title,
+      ...lines.filter(([k]) => k !== "Note").map(([k, n]) => k + " · " + n),
+    ].join("\n"),
+    () => actions.teamReceipt(kind, id, index, origin || false),
   );
 };
 pages.Expenses = [
@@ -2255,7 +2407,7 @@ function report() {
     "Staff advances": [
       ["Date", "Employee", "Method", "Amount", "Note"],
       data.advances
-        .filter((a) => inside(a.date))
+        .filter((a) => confirmed(a) && inside(a.date))
         .map((a) => [
           a.date,
           name("staff", a.staff),
@@ -2265,11 +2417,21 @@ function report() {
         ]),
       3,
     ],
+
     Salaries: [
-      ["Paid on", "Month", "Employee", "Net"],
-      data.payroll
-        .filter((p) => p.paid && inside(p.paid))
-        .map((p) => [p.paid, p.month, name("staff", p.staff), net(p)]),
+      ["Paid on", "Month", "Employee", "Amount paid", "Method", "Receipt"],
+      data.payroll.flatMap((p) =>
+        salaryPayments(p)
+          .filter((r) => inside(r.date))
+          .map((r) => [
+            r.date,
+            p.month,
+            employeeName(p),
+            r.amount,
+            esc(r.method || "—"),
+            esc(r.receipt),
+          ]),
+      ),
       3,
     ],
     Purchases: [

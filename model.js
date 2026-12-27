@@ -469,8 +469,8 @@ export function summarize(d, start, end) {
       payrollCost,
     ),
     salaries = sum(
-      d.payroll.filter((p) => inside(p.paid)),
-      net,
+      d.payroll.flatMap(salaryPayments).filter((p) => inside(p.date)),
+      (p) => p.amount,
     );
   const lines = orders.flatMap((o) => o.lines);
   const cost = sum(lines, directCost);
@@ -490,4 +490,133 @@ export function summarize(d, start, end) {
     outstanding: round(outstanding),
     profit: round(sales - cost - expenses - payrollExpense),
   };
+}
+
+// Older versions saved a single payment date and no list of transfers.
+export function salaryPayments(p) {
+  return Array.isArray(p.payments)
+    ? p.payments.filter((r) => r.confirmed === true)
+    : p.paid && p.confirmed !== false
+      ? [
+          {
+            date: p.paid,
+            amount: net(p),
+            method: p.method,
+            receipt: "S" + p.id + "-1",
+            confirmed: true,
+          },
+        ]
+      : [];
+}
+export const salaryPaid = (p) => sum(salaryPayments(p), (r) => r.amount);
+export const salaryDue = (p) => round(net(p) - salaryPaid(p));
+export const salaryStatus = (p) =>
+  salaryDue(p) === 0
+    ? net(p) === 0
+      ? "Nothing due"
+      : "Paid"
+    : salaryPaid(p) > 0
+      ? "Part paid"
+      : "Unpaid";
+export function advancesFor(d, id) {
+  const issued = sum(
+    d.advances.filter((a) => +a.staff === +id && confirmed(a)),
+    (a) => a.amount,
+  );
+  const recovered = sum(
+    d.payroll.filter((p) => +p.staff === +id),
+    (p) => p.advance,
+  );
+  return { issued, recovered, balance: round(issued - recovered) };
+}
+export function postPayroll(d, v) {
+  const amountOk = (value) => valid(value) && round(value) === value;
+  const employee = d.staff.find((s) => s.id === +v.staff);
+  if (v.action === "run") {
+    assertInput(employee, "Select an employee.");
+    assertInput(
+      /^\d{4}-(0[1-9]|1[0-2])$/.test(v.month),
+      "Choose a payroll month.",
+    );
+    assertInput(
+      !d.payroll.some((p) => +p.staff === employee.id && p.month === v.month),
+      "This employee already has a salary for the month.",
+    );
+    assertInput(
+      [v.advance, v.deduction, v.bonus].every(amountOk),
+      "Enter valid deductions, bonus and advance recovery.",
+    );
+    const run = {
+      staff: employee.id,
+      employeeName: employee.name,
+      id: nextId(d.payroll),
+      month: v.month,
+      recorded: day(),
+      salary: employee.salary,
+      bonus: v.bonus,
+      deduction: v.deduction,
+      advance: v.advance,
+      payments: [],
+    };
+    assertInput(
+      amountOk(net(run)) && run.advance <= advancesFor(d, employee.id).balance,
+      "Check net pay and outstanding advances.",
+    );
+    d.payroll.unshift(run);
+    return run;
+  }
+  assertInput(
+    v.action === "advance" || v.action === "payment",
+    "Choose a payroll action.",
+  );
+  assertInput(v.confirmed === true, "Confirm the money was actually paid.");
+  assertInput(amountOk(v.amount) && v.amount > 0, "Enter a positive amount.");
+  assertInput(methods.includes(v.method), "Choose a payment method.");
+  const date = new Date(v.date + "T12:00");
+  assertInput(
+    Number.isFinite(date.getTime()) &&
+      day(0, date) === v.date &&
+      v.date <= day(),
+    "Choose a valid payment date up to today.",
+  );
+  const payment = {
+    date: v.date,
+    method: v.method,
+    amount: v.amount,
+    confirmed: true,
+  };
+  if (v.action === "advance") {
+    assertInput(employee, "Select an employee.");
+    const id =
+      d.advances.reduce((n, a) => Math.max(n, Number(a.id) || 0), 0) + 1;
+    const issued = {
+      ...payment,
+      id,
+      staff: employee.id,
+      employeeName: employee.name,
+      receipt: "A" + id,
+      note: text(v.note),
+    };
+    d.advances.unshift(issued);
+    return issued;
+  }
+  const run = d.payroll.find((r) => r.id === +v.id);
+  assertInput(
+    run && salaryDue(run) > 0,
+    "This salary has no remaining balance.",
+  );
+  assertInput(v.amount <= salaryDue(run), "Payment exceeds salary remaining.");
+  const payments = (run.payments ??= []);
+  payments.push({
+    ...payment,
+    receipt: "S" + run.id + "-" + (payments.length + 1),
+  });
+  if (salaryDue(run) === 0) {
+    run.paid = payments
+      .map((p) => p.date)
+      .sort()
+      .at(-1);
+    run.method = v.method;
+  }
+  return run;
 }

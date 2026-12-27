@@ -6,6 +6,7 @@ import {
   empty,
   demo,
   createTicket,
+  postPayroll,
   day,
   due,
   paid,
@@ -169,9 +170,13 @@ createServer(async (req, res) => {
         user &&
         body.actor &&
         identity(user) !== body.actor &&
-        ["/api/save", "/api/access", "/api/ticket", "/api/logout"].includes(
-          path,
-        )
+        [
+          "/api/save",
+          "/api/payroll",
+          "/api/access",
+          "/api/ticket",
+          "/api/logout",
+        ].includes(path)
       )
         return reply(409, "The signed-in account changed. Reload the page.");
       if (path === "/api/logout") {
@@ -295,12 +300,22 @@ createServer(async (req, res) => {
             scryptSync(body.password, salt, 64).toString("hex"),
           );
         }
-      } else if ((path === "/api/ticket" || path === "/api/save") && user) {
+      } else if (
+        ["/api/ticket", "/api/save", "/api/payroll"].includes(path) &&
+        user
+      ) {
         if (user.staffId && path !== "/api/ticket")
           return reply(403, "Only admins can change workshop records.");
         const old = JSON.parse(user.data);
         let d = body.data;
-        if (path === "/api/ticket") {
+        if (path === "/api/payroll") {
+          d = old;
+          try {
+            postPayroll(d, body.entry);
+          } catch (e) {
+            return reply(400, e.message);
+          }
+        } else if (path === "/api/ticket") {
           d = old;
           try {
             createTicket(d, body.ticket, user.staffId);
@@ -308,6 +323,11 @@ createServer(async (req, res) => {
             return reply(400, e.message);
           }
         } else {
+          if (
+            JSON.stringify(d?.payroll) !== JSON.stringify(old.payroll) ||
+            JSON.stringify(d?.advances) !== JSON.stringify(old.advances)
+          )
+            return reply(400, "Record salary and advances through Payroll.");
           const originals = new Map(old.orders.map((o) => [o.id, o]));
           if (
             !Array.isArray(d?.orders) ||
