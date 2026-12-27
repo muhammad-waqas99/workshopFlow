@@ -92,7 +92,7 @@ async function post(path, body, after, msg) {
 }
 document.addEventListener("input", () => {
   const e = $("#error");
-  if (e?.textContent) e.textContent = "";
+  if (e?.textContent && !$(".review [aria-invalid=true]")) e.textContent = "";
   if ($("#toast").classList.contains("issue")) dismissToast();
 });
 document.addEventListener(
@@ -101,6 +101,14 @@ document.addEventListener(
     if (e.target.matches("input,select")) {
       e.preventDefault();
       if (e.target.form?.querySelector(":invalid") === e.target) {
+        if (e.target.form.classList.contains("review")) {
+          e.target.focus({ preventScroll: true });
+          $("#error").textContent =
+            e.target.id === "confirmed"
+              ? "Confirm the payment received, or enter zero if unpaid."
+              : e.target.validationMessage;
+          return;
+        }
         e.target.focus();
         fail(
           (e.target.labels?.[0]?.firstChild?.textContent || "Field") +
@@ -531,18 +539,19 @@ function show(title, content) {
   modal.innerHTML =
     head(esc(title), btn("", "close", "x", "plain")) +
     content +
-    '<p id="error"></p>';
+    '<p id="error" role="alert" aria-live="polite"></p>';
   if (!modal.open) {
     modal.showModal();
-    animate(modal, { y: 6, opacity: 0.6 });
+    animate(modal, { opacity: 0.6 });
   }
   icons();
+  modal.scrollTop = 0;
 }
 function fail(message) {
   if (message === "Failed to fetch")
     message = "Connection lost. Check the server and retry.";
   if (modal.open && $("#error")) $("#error").textContent = message;
-  toast(message, true);
+  if (!modal.open || !$(".review")) toast(message, true);
 }
 async function save(fn, after) {
   if (busy) return;
@@ -1100,7 +1109,8 @@ function syncCart() {
   const bill = total(c);
   $("#bill").textContent = money(bill);
   if ($("#remaining"))
-    $("#remaining").textContent = money(round(bill - c.amount));
+    $("#remaining").textContent =
+      c.amount > bill || c.amount < 0 ? "—" : money(round(bill - c.amount));
 }
 function checkout() {
   const c = cart,
@@ -1210,7 +1220,7 @@ function review() {
     labelFor(c),
     `<p>${customer(c)} · ${sale ? "Immediate handover" : fmt(c.due)}</p>${lineTable(c)}
  ${head("Total " + money(total(c)), btn("Edit details", "backCart", "pencil", "link"))}
- <form id="cart">${collect ? `${field("amount", sale ? "Payment amount" : "Advance received", c.amount, "number", !c.customer ? "readonly" : "")}${options("method", "Method", methods, c.method)}<div class="row wide"><span>Balance <b id="remaining"></b></span>${c.customer ? btn("Pay in full", "full") : ""}</div>${sale ? `<details class="wide" id="cashChange"><summary>Calculate cash change</summary>${field("tendered", "Cash handed over", "", "number", "optional")}<b id="change" role="status"></b></details>` : ""}<label class="check wide" id="confirmLabel"><input type="checkbox" id="confirmed">I confirm this payment was received</label>${!c.customer ? '<p class="wide">For credit, edit details and select a saved customer.</p>' : ""}` : ""}
+ <form id="cart" class="review">${collect ? `${field("amount", sale ? "Payment amount" : "Advance received", c.amount, "number", !c.customer ? "readonly" : "")}${options("method", "Method", methods, c.method)}<div class="row wide"><span>Balance <b id="remaining" aria-live="polite"></b></span>${c.customer ? btn("Pay in full", "full") : ""}</div>${sale ? `<details class="wide" id="cashChange"><summary>Calculate cash change</summary>${field("tendered", "Cash handed over", "", "number", "optional")}<b id="change" role="status"></b></details>` : ""}<label class="check wide" id="confirmLabel"><input type="checkbox" id="confirmed">I confirm this payment was received</label>${!c.customer ? '<p class="wide">For credit, edit details and select a saved customer.</p>' : ""}` : ""}
  <button class="primary">${quote ? "Save pending quotation" : sale ? "Complete sale" : c.quoteId ? "Approve & create order" : "Create order"}</button></form><span hidden id="bill"></span>`,
   );
   returnTo = checkout;
@@ -1220,8 +1230,9 @@ function review() {
     if (collect) {
       if (sale) {
         const cash = $("[name=tendered]");
-        $("#cashChange").hidden = c.method !== "Cash" || !c.amount;
-        cash.disabled = $("#cashChange").hidden;
+        const unavailable = c.method !== "Cash" || !c.amount;
+        $("#cashChange").style.visibility = unavailable ? "hidden" : "visible";
+        cash.disabled = unavailable;
         const difference = round(+cash.value - c.amount);
         $("#change").textContent =
           cash.value === ""
@@ -1230,13 +1241,34 @@ function review() {
               money(Math.abs(difference));
       }
       $("#confirmed").checked = false;
-      $("#confirmLabel").hidden = !c.amount;
-      $("#confirmed").required = c.amount > 0;
+
+      const amount = form.elements.amount;
+      const tooMuch = c.amount > total(c);
+      const invalid = tooMuch || c.amount < 0;
+      const warning = tooMuch
+        ? "Amount exceeds the bill by " +
+          money(round(c.amount - total(c))) +
+          ". Enter up to " +
+          money(total(c)) +
+          "."
+        : c.amount < 0
+          ? "Enter zero or a positive payment."
+          : "";
+      amount.max = total(c);
+      amount.setAttribute("aria-describedby", "error");
+      amount.setAttribute("aria-invalid", String(invalid));
+      amount.setCustomValidity(warning);
+      $("#error").textContent = warning;
+      $("#confirmed").disabled = !c.amount || invalid;
+      $("#confirmLabel").classList.toggle("muted", $("#confirmed").disabled);
+      $("#confirmed").required = c.amount > 0 && !invalid;
+      $("#confirmed").setCustomValidity("");
     }
   }
   update();
   form.oninput = (e) => {
     if (e.target.id !== "confirmed") update();
+    else $("#error").textContent = "";
   };
   form.onsubmit = (e) => {
     e.preventDefault();

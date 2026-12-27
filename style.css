@@ -1522,3 +1522,98 @@ dialog:has(.statement) .statement .row h2 {
 .buyer .combo {
   margin-top: 8px;
 }
+
+/* Keep payment rows stable as validation and confirmation change. */
+@media screen {
+  dialog[open] {
+    scrollbar-gutter: stable;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  dialog:has(#cart) #error,
+  dialog:has(.confirmMoney) #error {
+    box-sizing: border-box;
+    block-size: 3.7rem;
+    padding: 0.5rem 0.7rem;
+    line-height: 1.35;
+    overflow: auto;
+    font-size: 13px;
+    position: static;
+    margin-top: 8px;
+  }
+  dialog:has(.review) .row {
+    flex-wrap: wrap;
+  }
+  dialog:has(.review) .row h2 {
+    font-size: 18px;
+  }
+  dialog:has(.review) .scroll {
+    max-height: 28dvh;
+    overflow: auto;
+  }
+  .review {
+    gap: 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #confirmLabel {
+    padding: 0.75rem;
+    border-radius: 9px;
+    background: #edf3ff;
+    color: #2345ba;
+    cursor: pointer;
+  }
+  #confirmLabel.muted {
+    background: #f4f6fa;
+    color: #586780;
+    cursor: default;
+  }
+  .check input {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    accent-color: #254ee5;
+  }
+  #cashChange #change {
+    display: block;
+    min-height: 1.4rem;
+  }
+  input[aria-invalid="true"] {
+    border-color: #c94e2a;
+    background: #fff9f4;
+  }
+  .review .row {
+    min-height: 40px;
+  }
+  .review [name="amount"] {
+    font-weight: 650;
+  }
+  .review .row span {
+    font-size: 15px;
+  }
+  .review .row b {
+    font-size: 18px;
+  }
+  .review .primary {
+    min-height: 44px;
+  }
+  @media (max-width: 420px) {
+    dialog:has(.review) {
+      padding: 14px;
+      width: 96vw;
+    }
+    .review {
+      gap: 10px;
+    }
+    .review input,
+    .review select {
+      padding: 9px 6px;
+      font-size: 14px;
+    }
+    .review .row b {
+      font-size: 15px;
+    }
+    .review .row button {
+      padding: 8px;
+    }
+  }
+}
