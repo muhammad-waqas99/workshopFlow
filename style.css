@@ -1454,3 +1454,71 @@ td .badge {
     width: 100%;
   }
 }
+
+#cashChange summary {
+  cursor: pointer;
+  color: var(--green);
+  font-weight: 550;
+}
+#cashChange[open] {
+  display: grid;
+  gap: 8px;
+}
+#cashChange[hidden],
+#confirmLabel[hidden] {
+  display: none !important;
+}
+#cashChange label {
+  margin: 10px 0;
+}
+.internal {
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  padding: 9px;
+  margin: 14px 0 0;
+  font-size: 13px;
+}
+#matches button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+#matches button small {
+  text-align: right;
+}
+#cart .row strong {
+  overflow-wrap: anywhere;
+}
+dialog:has(.statement) .statement .row h2 {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .picker .fields#itemFilters {
+    grid-template-columns: 1fr;
+  }
+  .picker .fields#itemFilters label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .picker .fields#itemFilters select {
+    max-width: 72%;
+  }
+  .fields label {
+    min-width: 0;
+  }
+  .summary span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .tiles button {
+    padding: 10px 6px;
+  }
+}
+
+.buyer .tabs:empty {
+  display: none;
+}
+.buyer .combo {
+  margin-top: 8px;
+}

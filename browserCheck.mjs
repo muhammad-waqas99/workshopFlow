@@ -96,6 +96,9 @@ try {
   assert.equal(await p.locator("[name=amount]").inputValue(), "4640");
   await button();
   await expectOpen("#error:not(:empty)");
+  await p.click("#cashChange summary");
+  await fill("tendered", "5000");
+  assert.equal(await p.innerText("#change"), "Return Rs 360");
   await p.check("#confirmed");
   await button();
   await expectOpen(".statement");
@@ -264,6 +267,7 @@ try {
   await download;
   await click("page:Dashboard");
   await p.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await p.locator("#toast").innerText(), "");
   await snapshot("mobileNew");
   assert.equal(await p.evaluate(() => document.body.scrollWidth), 390);
   await p.emulateMedia({ reducedMotion: "reduce" });
@@ -271,6 +275,21 @@ try {
     await click("period:" + n);
     assert.equal(await p.evaluate(() => document.body.scrollWidth), 390);
   }
+  await click("newOrder:Sale");
+  await select("itemMode", "service");
+  await action("add:-1");
+  await fill("rate", "525");
+  await snapshot("mobileSale");
+  assert.ok(
+    await p
+      .locator("dialog")
+      .evaluate((el) => el.clientWidth >= el.scrollWidth),
+  );
+  await button();
+  await expectOpen("#confirmed");
+  await close();
+  assert.equal(await p.inputValue("[name=rate]"), "525");
+  await close();
   await p.setViewportSize({ width: 1240, height: 810 });
   await click("page:Team");
   await click("access:1");

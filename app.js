@@ -30,7 +30,6 @@ import {
   serviceTypes,
   priceLine,
   confirmed,
-  stockUse,
 } from "./model.js";
 let actor,
   limited = false,
@@ -52,6 +51,12 @@ function animate(el, props) {
       clearProps: "transform,opacity,visibility",
     });
 }
+function dismissToast() {
+  clearTimeout(timer);
+  const node = $("#toast");
+  node.hidePopover?.();
+  node.replaceChildren();
+}
 function toast(message, error = false) {
   const node = $("#toast");
   node.hidePopover?.();
@@ -63,18 +68,12 @@ function toast(message, error = false) {
     '</span><button type="button" aria-label="Dismiss">' +
     icon("x", 16) +
     "</button>";
-  node.querySelector("button").onclick = () => {
-    node.hidePopover?.();
-    node.replaceChildren();
-  };
+  node.querySelector("button").onclick = dismissToast;
   icons();
   node.showPopover?.();
   animate(node, { y: 8, opacity: 0.3 });
   clearTimeout(timer);
-  timer = setTimeout(
-    () => node.querySelector("button")?.click(),
-    error ? 6500 : 3400,
-  );
+  timer = setTimeout(dismissToast, error ? 6500 : 3400);
 }
 async function post(path, body, after, msg) {
   if (busy) return;
@@ -94,6 +93,7 @@ async function post(path, body, after, msg) {
 document.addEventListener("input", () => {
   const e = $("#error");
   if (e?.textContent) e.textContent = "";
+  if ($("#toast").classList.contains("issue")) dismissToast();
 });
 document.addEventListener(
   "invalid",
@@ -133,6 +133,7 @@ async function api(path, body) {
   email = result?.email;
 }
 function auth(register = false) {
+  dismissToast();
   root.innerHTML = `<div class="login"><section>${logo}<h1>${register ? "Create your workshop" : "Welcome back"}</h1><p>${register ? "Start with an empty workspace." : "Sign in to manage your workshop."}</p>
  <form>${register ? '<label>Business name<input name="name" required maxlength="70"></label>' : ""}<label>Email<input type="email" name="email" required></label><label>Password<input name="password" type="password" minlength="8" required></label>
  <button class="primary">${register ? "Create workspace" : "Sign in"}</button></form><button id="toggle">${register ? "Back to sign in" : "Create a workshop"}</button><button id="sample">${icon("play", 15)} Explore demo</button></section></div>`;
@@ -243,19 +244,20 @@ const actions = {
     window.scrollTo(0, 0);
   },
   close: () => {
+    dismissToast();
     if (returnTo) returnTo();
     else modal.close();
   },
 };
 document.addEventListener("click", (e) => {
-  if ($("#matches") && !e.target.closest(".buyer")) $("#matches").hidden = true;
+  if ($("#matches") && !e.target.closest(".buyer")) hideMatches();
   const el = e.target.closest("[data-action]");
   if (!el || busy) return;
   const [key, ...args] = el.dataset.action.split(":");
   actions[key]?.(...args);
 });
 function render() {
-  $("#toast").hidePopover?.();
+  dismissToast();
   if (limited) page = "Orders";
   const entries = Object.entries(pages).filter(
     ([k]) => !limited || k === "Orders",
@@ -509,12 +511,14 @@ window.addEventListener("afterprint", () =>
   document.getElementById("printDocument")?.remove(),
 );
 modal.oncancel = (e) => {
+  dismissToast();
   if (returnTo) {
     e.preventDefault();
     returnTo();
   }
 };
 function show(title, content) {
+  dismissToast();
   returnTo = null;
   modal.scrollTop = 0;
   modal.innerHTML =
@@ -601,7 +605,7 @@ function edit(title, fields, fn, after, label = "Save") {
 const match = (...values) =>
   values.join(" ").toLowerCase().includes(search.toLowerCase());
 function list(title, action, cols, rows) {
-  return `<section class="card list">${head(title, action)}<div class="search"><input id="search" placeholder="Search records…" value="${esc(search)}"></div>${table(cols, rows)}</section>`;
+  return `<section class="card list">${head(title, action)}<div class="search"><input id="search" aria-label="Search records" placeholder="Search records…" value="${esc(search)}"></div>${table(cols, rows)}</section>`;
 }
 document.addEventListener("input", (e) => {
   if (e.target.id === "search") {
@@ -707,6 +711,10 @@ Object.assign(actions, {
           v.unit !== "sheet" || (v.width > 0 && v.length > 0),
           "Enter positive sheet dimensions.",
         );
+        check(
+          !sheetCategories.includes(v.category) || v.unit === "sheet",
+          "Select sheet for this category.",
+        );
         if (v.type === "Service") {
           v.qty = v.min = 0;
         } else
@@ -759,7 +767,20 @@ Object.assign(actions, {
             : "piece";
       sync();
     };
-    unit.onchange = sync;
+    unit.onchange = () => {
+      const prev = values($("dialog form"));
+      sync();
+      for (const el of $("#specific").querySelectorAll("[name]")) {
+        if (prev[el.name] != null) el.value = prev[el.name];
+        if (
+          el.name === "category" &&
+          type.value !== "Service" &&
+          ((el.value === "Hardware" && unit.value !== "piece") ||
+            (sheetCategories.includes(el.value) && unit.value !== "sheet"))
+        )
+          el.value = "";
+      }
+    };
     $("#specific").onchange = (e) => {
       if (e.target.name !== "category" || type.value === "Service") return;
       const category = e.target.value;
@@ -860,11 +881,16 @@ function chooseCustomer() {
  ${
    c.fixed
      ? "<strong>" + esc(selected.name) + "</strong>"
-     : `<div class="tabs">${c.kind === "Order" ? "" : btn("Walk-in", "buyer:walk", "", "" + (!c.named ? "on" : ""))}${btn("Saved customer", "buyer:named", "", c.named ? "on" : "")}</div>
- ${c.named ? `<div class="combo"><input autocomplete="off" id="buyerSearch" aria-label="Search customers" placeholder="Search by name or phone" value="${esc(selected?.name)}">${btn("", "suggest", "chevron-down", "plain")}</div><div id="matches" hidden></div>` : `<input name="walkInName" placeholder="Walk-in name (optional)" maxlength="80" aria-label="Optional walk-in name" value="${esc(c.walkInName)}">`}`
+     : `<div class="tabs">${c.kind === "Order" ? "" : btn("Walk-in", "buyer:walk", "", "" + (!c.named ? "on" : ""))}${c.kind === "Order" ? "" : btn("Saved customer", "buyer:named", "", c.named ? "on" : "")}</div>
+ ${c.named ? `<div class="combo"><input autocomplete="off" id="buyerSearch" aria-label="Search customers" aria-controls="matches" aria-expanded="false" placeholder="Search by name or phone" value="${esc(selected?.name)}">${btn("", "suggest", "chevron-down", "plain").replace('aria-label="suggest"', 'aria-label="Show customer suggestions"')}</div><div id="matches" hidden></div>` : `<input name="walkInName" placeholder="Walk-in name (optional)" maxlength="80" aria-label="Optional walk-in name" value="${esc(c.walkInName)}">`}`
  }
  ${c.named && selected ? `<small>${esc(selected.phone) || "Missing phone for pickup"} ${!limited ? btn("Edit", "buyerEdit", "", "link") : ""}</small>` : ""}
  </div>`;
+}
+function hideMatches() {
+  if (!$("#matches")) return;
+  $("#matches").hidden = true;
+  $("#buyerSearch").setAttribute("aria-expanded", "false");
 }
 function customerMatches(query = "") {
   const found = data.customers.filter((c) =>
@@ -872,6 +898,7 @@ function customerMatches(query = "") {
   );
   const box = $("#matches");
   box.hidden = false;
+  $("#buyerSearch").setAttribute("aria-expanded", "true");
   box.innerHTML =
     found
       .slice(0, 6)
@@ -1098,9 +1125,14 @@ function checkout() {
   };
   if ($("#buyerSearch"))
     $("#buyerSearch").onkeydown = (e) => {
+      if (e.key === "Escape" && !$("#matches").hidden) {
+        e.preventDefault();
+        hideMatches();
+        return;
+      }
       if (e.key === "Enter" || e.key === "ArrowDown") {
         e.preventDefault();
-        if ($("#matches").hidden) customerMatches();
+        if ($("#matches").hidden) customerMatches(e.target.value);
         $("#matches button")?.focus();
       }
     };
@@ -1126,7 +1158,8 @@ function checkout() {
       l.dimensions = cut;
       l.qty = 1;
       l.count = 1;
-      l.width = l.length = 1;
+      l.width = l.cut ? s.width || 1 : 1;
+      l.length = l.cut ? s.length || 1 : 1;
     } else if (e.target.name === "owner")
       l.external = e.target.value === "Customer";
     else return;
@@ -1170,7 +1203,7 @@ function review() {
     labelFor(c),
     `<p>${customer(c)} · ${sale ? "Immediate handover" : fmt(c.due)}</p>${lineTable(c)}
  ${head("Total " + money(total(c)), btn("Edit details", "backCart", "pencil", "link"))}
- <form id="cart">${collect ? `${field("amount", sale ? "Payment amount" : "Advance received", c.amount, "number", !c.customer ? "readonly" : "")}${options("method", "Method", methods, c.method)}<div class="row wide"><span>Balance <b id="remaining"></b></span>${c.customer ? btn("Pay in full", "full") : ""}</div><label class="check wide" id="confirmLabel"><input type="checkbox" id="confirmed">I confirm this payment was received</label>${!c.customer ? '<p class="wide">For credit, edit details and select a saved customer.</p>' : ""}` : ""}
+ <form id="cart">${collect ? `${field("amount", sale ? "Payment amount" : "Advance received", c.amount, "number", !c.customer ? "readonly" : "")}${options("method", "Method", methods, c.method)}<div class="row wide"><span>Balance <b id="remaining"></b></span>${c.customer ? btn("Pay in full", "full") : ""}</div>${sale ? `<details class="wide" id="cashChange"><summary>Calculate cash change</summary>${field("tendered", "Cash handed over", "", "number", "optional")}<b id="change" role="status"></b></details>` : ""}<label class="check wide" id="confirmLabel"><input type="checkbox" id="confirmed">I confirm this payment was received</label>${!c.customer ? '<p class="wide">For credit, edit details and select a saved customer.</p>' : ""}` : ""}
  <button class="primary">${quote ? "Save pending quotation" : sale ? "Complete sale" : c.quoteId ? "Approve & create order" : "Create order"}</button></form><span hidden id="bill"></span>`,
   );
   returnTo = checkout;
@@ -1178,6 +1211,17 @@ function review() {
   function update() {
     syncCart();
     if (collect) {
+      if (sale) {
+        const cash = $("[name=tendered]");
+        $("#cashChange").hidden = c.method !== "Cash" || !c.amount;
+        cash.disabled = $("#cashChange").hidden;
+        const difference = round(+cash.value - c.amount);
+        $("#change").textContent =
+          cash.value === ""
+            ? ""
+            : (difference < 0 ? "Short " : "Return ") +
+              money(Math.abs(difference));
+      }
       $("#confirmed").checked = false;
       $("#confirmLabel").hidden = !c.amount;
       $("#confirmed").required = c.amount > 0;
@@ -1191,6 +1235,13 @@ function review() {
     e.preventDefault();
     syncCart();
     c.confirmed = !!$("#confirmed")?.checked;
+    if (
+      sale &&
+      c.method === "Cash" &&
+      $("[name=tendered]")?.value &&
+      +$("[name=tendered]").value < c.amount
+    )
+      return fail("Cash handed over is below the payment amount.");
     post(
       "ticket",
       {
@@ -1202,6 +1253,7 @@ function review() {
       },
       () => {
         if (quote) {
+          quoteTab = "Pending";
           actions.page("Quotations");
           actions.quote(data.quotes[0].id);
         } else actions.order(data.orders[0].id);
@@ -1240,7 +1292,7 @@ Object.assign(actions, {
   },
   suggest: () => {
     if ($("#matches").hidden) customerMatches();
-    else $("#matches").hidden = true;
+    else hideMatches();
   },
   choose: (id) => {
     cart.customer = +id;
@@ -1255,8 +1307,8 @@ Object.assign(actions, {
       rate: cut ? s.areaRate || 0 : s.rate,
       cut,
       count: 1,
-      width: 1,
-      length: 1,
+      width: cut ? s.width || 1 : 1,
+      length: cut ? s.length || 1 : 1,
     });
     $("#lines").innerHTML = cart.lines.map(lineEditor).join("");
     icons();
