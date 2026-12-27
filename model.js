@@ -86,6 +86,49 @@ export function demo() {
     cost: 100 + i * 20,
     rate: 300 + i * 50,
   }));
+  d.stock[7].category = "Hardware";
+  for (const s of d.stock.slice(5, 7)) {
+    s.width = 4;
+    s.length = 8;
+  }
+  for (const finish of ["Golden", "Silver Polish", "Silver Matte"])
+    for (const gauge of [
+      "28G",
+      "26G",
+      "24G",
+      "22G",
+      "20G",
+      "18G",
+      "16G",
+      "14G",
+    ]) {
+      d.stock.push({
+        id: d.stock.length + 1,
+        name: "SS 201 " + finish + " " + gauge,
+        type: "Material",
+        category: "SS 201",
+        thickness: gauge,
+        unit: "sheet",
+        width: 4,
+        length: 8,
+        qty: 5,
+        min: 3,
+        cost: 6500,
+        rate: 8200,
+        areaRate: 260,
+      });
+    }
+  d.stock.push({
+    id: d.stock.length + 1,
+    name: "Glass Spacer",
+    type: "Product",
+    category: "Hardware",
+    unit: "piece",
+    qty: 100,
+    min: 3,
+    cost: 45,
+    rate: 80,
+  });
   d.staff = ["Usman Ali", "Ali Raza", "Hamza Noor", "Danish Shah"].map(
     (name, i) => ({
       id: i + 1,
@@ -160,6 +203,27 @@ export function assertInput(ok, msg) {
 }
 const valid = (n) => Number.isFinite(n) && n >= 0 && n <= 999999999;
 const text = (s = "") => String(s).trim().slice(0, 150);
+export function catalogItems(d) {
+  const extra = serviceTypes
+    .map((name, i) => ({
+      id: -i - 1,
+      name,
+      category: name,
+      unit: "job",
+      type: "Service",
+      cost: 0,
+      rate: 0,
+    }))
+    .filter(
+      (x) =>
+        !d.stock.some(
+          (s) =>
+            s.type === "Service" &&
+            (s.category === x.name || s.name === x.name),
+        ),
+    );
+  return [...extra, ...d.stock];
+}
 export function priceLine(s, l, limited = false) {
   assertInput(s, "Choose an item from the catalog.");
   const cut = s.unit === "sheet" && l.cut === true;
@@ -196,10 +260,20 @@ export function priceLine(s, l, limited = false) {
     );
     stockQty = Math.ceil((qty / (s.width * s.length)) * 10000) / 10000;
   }
-  const rate = external ? 0 : limited ? (cut ? s.areaRate : s.rate) : l.rate;
+  const rate = external
+    ? 0
+    : limited && s.id > 0
+      ? cut
+        ? s.areaRate
+        : s.rate
+      : l.rate;
   assertInput(
     valid(rate) && valid(qty) && qty > 0 && valid(round(qty * rate)),
     "Check the quantity and rate for " + s.name + ".",
+  );
+  assertInput(
+    external || rate > 0,
+    "Enter the selling rate for " + s.name + ".",
   );
   return {
     name: s.name,
@@ -209,6 +283,9 @@ export function priceLine(s, l, limited = false) {
     qty,
     rate,
     cost: external ? 0 : s.cost,
+    ...(s.type === "Service" && !limited && valid(l.jobCost)
+      ? { jobCost: l.jobCost }
+      : {}),
     stockQty: external ? 0 : stockQty,
     external,
     cut,
@@ -246,7 +323,7 @@ export function createTicket(d, v, staffId = null) {
     q
       ? structuredClone(l)
       : priceLine(
-          d.stock.find((s) => s.id === l.item),
+          catalogItems(d).find((s) => s.id === l.item),
           l,
           !!staffId,
         ),
@@ -351,7 +428,7 @@ export function summarize(d, start, end) {
       net,
     );
   const lines = orders.flatMap((o) => o.lines);
-  const cost = sum(lines, (l) => stockUse(l) * (l.cost || 0));
+  const cost = sum(lines, (l) => l.jobCost ?? stockUse(l) * (l.cost || 0));
   const outstanding =
     sum(
       active(d).filter((o) => o.date <= end),
@@ -379,7 +456,7 @@ export function summarize(d, start, end) {
     expenses,
     salaries,
     cost,
-    missing: lines.filter((l) => !l.external && !l.cost).length,
+    missing: lines.filter((l) => !l.external && !(l.jobCost ?? l.cost)).length,
     outstanding: round(outstanding),
     profit: round(sales - cost - expenses - salaries),
   };
