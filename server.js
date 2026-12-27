@@ -2,12 +2,52 @@ import { createServer } from "node:http";
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { empty, demo } from "./model.js";
+import { empty, demo, createTicket } from "./model.js";
 
 const db = new DatabaseSync(process.env.DB_FILE || "workshopFlow.db");
 db.exec(`CREATE TABLE IF NOT EXISTS owners(id INTEGER PRIMARY KEY,email TEXT UNIQUE,salt TEXT,hash TEXT,data TEXT,rev INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,ownerId INTEGER,expires INTEGER);`);
+db.exec(
+  "CREATE TABLE IF NOT EXISTS staffAccess(ownerId INTEGER,staffId INTEGER,email TEXT UNIQUE,salt TEXT,hash TEXT,PRIMARY KEY(ownerId,staffId)); CREATE TABLE IF NOT EXISTS limitedSessions(token TEXT PRIMARY KEY,staffId INTEGER)",
+);
+function staffView(d, id) {
+  return {
+    ...empty(d.name),
+    stock: d.stock.map(
+      ({
+        id,
+        name,
+        unit,
+        type,
+        rate,
+        areaRate,
+        width,
+        length,
+        category,
+        thickness,
+        sku,
+      }) => ({
+        id,
+        name,
+        unit,
+        type,
+        rate,
+        areaRate,
+        width,
+        length,
+        category,
+        thickness,
+        sku,
+      }),
+    ),
+    customers: d.customers.map(({ id, name, phone }) => ({ id, name, phone })),
+    orders: d.orders
+      .filter((o) => o.createdBy === id)
+      .map((o) => ({ ...o, lines: o.lines.map(({ cost, ...line }) => line) })),
+  };
+}
 const files = {
+  "/gsap.js": "node_modules/gsap/dist/gsap.min.js",
   "/": "index.html",
   "/app.js": "app.js",
   "/model.js": "model.js",
@@ -54,7 +94,7 @@ createServer(async (req, res) => {
     const current = () =>
       db
         .prepare(
-          "SELECT id,email,data,rev FROM owners JOIN sessions ON id=ownerId WHERE token=? AND expires>?",
+          "SELECT owners.id, owners.email,data,rev,limitedSessions.staffId FROM owners JOIN sessions ON id=sessions.ownerId LEFT JOIN limitedSessions USING(token) WHERE token=? AND expires>?",
         )
         .get(token, Date.now());
     let user = current();
@@ -93,11 +133,13 @@ createServer(async (req, res) => {
             400,
             "Enter a valid email and at least 8 password characters.",
           );
-        let id;
+        let id, staffId;
         if (path === "/api/login") {
           const row = db
-            .prepare("SELECT * FROM owners WHERE email=?")
-            .get(email);
+            .prepare(
+              "SELECT id,salt,hash,NULL AS staffId FROM owners WHERE email=? UNION ALL SELECT ownerId AS id,salt,hash,staffId FROM staffAccess WHERE email=?",
+            )
+            .get(email, email);
           if (
             !row ||
             !timingSafeEqual(
@@ -107,9 +149,12 @@ createServer(async (req, res) => {
           )
             return reply(401, "Email or password is incorrect.");
           id = row.id;
+          staffId = row.staffId;
         } else {
           if (!sample && !body.name?.trim())
             return reply(400, "Enter a business name.");
+          if (db.prepare("SELECT 1 FROM staffAccess WHERE email=?").get(email))
+            return reply(409, "This email is registered.");
           const salt = key();
           const result = db
             .prepare(
@@ -126,6 +171,11 @@ createServer(async (req, res) => {
           id = result.lastInsertRowid;
         }
         token = key();
+        if (staffId)
+          db.prepare("INSERT INTO limitedSessions VALUES (?,?)").run(
+            token,
+            staffId,
+          );
         db.prepare("INSERT INTO sessions VALUES (?,?,?)").run(
           token,
           id,
@@ -137,8 +187,101 @@ createServer(async (req, res) => {
             token +
             "; HttpOnly; SameSite=Strict; Path=/; Max-Age=86400",
         );
-      } else if (path === "/api/save" && user) {
-        const d = body.data;
+      } else if (path === "/api/access" && user && !user.staffId) {
+        const staffId = +body.staffId;
+        if (!JSON.parse(user.data).staff.some((s) => s.id === staffId))
+          return reply(400, "Select an employee.");
+        const email = String(body.email || "")
+          .trim()
+          .toLowerCase();
+        if (
+          !body.revoke &&
+          (!/^\S+@\S+\.\S+$/.test(email) ||
+            typeof body.password !== "string" ||
+            body.password.length < 8)
+        )
+          return reply(
+            400,
+            "Enter an email and at least 8 password characters.",
+          );
+        if (
+          !body.revoke &&
+          (db.prepare("SELECT 1 FROM owners WHERE email=?").get(email) ||
+            db
+              .prepare(
+                "SELECT 1 FROM staffAccess WHERE email=? AND NOT(ownerId=? AND staffId=?)",
+              )
+              .get(email, user.id, staffId))
+        )
+          return reply(409, "Choose another email.");
+        db.prepare(
+          "DELETE FROM sessions WHERE ownerId=? AND token IN (SELECT token FROM limitedSessions WHERE staffId=?)",
+        ).run(user.id, staffId);
+        if (body.revoke)
+          db.prepare(
+            "DELETE FROM staffAccess WHERE ownerId=? AND staffId=?",
+          ).run(user.id, staffId);
+        else {
+          const salt = key();
+          db.prepare(
+            "INSERT OR REPLACE INTO staffAccess VALUES (?,?,?,?,?)",
+          ).run(
+            user.id,
+            staffId,
+            email,
+            salt,
+            scryptSync(body.password, salt, 64).toString("hex"),
+          );
+        }
+      } else if ((path === "/api/ticket" || path === "/api/save") && user) {
+        if (user.staffId && path !== "/api/ticket")
+          return reply(403, "Only admins can change workshop records.");
+        const old = JSON.parse(user.data);
+        let d = body.data;
+        if (path === "/api/ticket") {
+          d = old;
+          try {
+            createTicket(d, body.ticket, user.staffId);
+          } catch (e) {
+            return reply(400, e.message);
+          }
+        } else {
+          const originals = new Map(old.orders.map((o) => [o.id, o]));
+          if (
+            !Array.isArray(d?.orders) ||
+            d.orders.length !== old.orders.length ||
+            JSON.stringify(d.quotes) !== JSON.stringify(old.quotes)
+          )
+            return reply(400, "Create orders and quotations through checkout.");
+          for (const o of d.orders) {
+            const prev = originals.get(o.id);
+            if (
+              !prev ||
+              JSON.stringify(o.lines) !== JSON.stringify(prev.lines) ||
+              o.discount !== prev.discount ||
+              o.customer !== prev.customer ||
+              o.payments.length < prev.payments.length ||
+              o.payments.some((p, i) =>
+                i < prev.payments.length
+                  ? JSON.stringify(p) !== JSON.stringify(prev.payments[i])
+                  : p.confirmed !== true || !(p.amount > 0),
+              )
+            )
+              return reply(
+                400,
+                "Existing invoice details are locked. Confirm new receipts first.",
+              );
+          }
+          for (const c of d.customers) {
+            const prev = old.customers.find((x) => x.id === c.id);
+            if (
+              (c.recoveries || [])
+                .slice(prev?.recoveries?.length || 0)
+                .some((p) => p.confirmed !== true)
+            )
+              return reply(400, "Confirm the receipt first.");
+          }
+        }
         if (
           !d?.name?.trim() ||
           !Object.keys(empty("")).every(
@@ -162,10 +305,21 @@ createServer(async (req, res) => {
       200,
       user
         ? {
-            data: JSON.parse(user.data),
+            role: user.staffId ? "staff" : "admin",
+            access: user.staffId
+              ? []
+              : db
+                  .prepare(
+                    "SELECT staffId,email FROM staffAccess WHERE ownerId=?",
+                  )
+                  .all(user.id),
+            data: user.staffId
+              ? staffView(JSON.parse(user.data), user.staffId)
+              : JSON.parse(user.data),
             rev: user.rev,
-            email:
-              user.email.startsWith("demo-") && !user.email.includes("@")
+            email: user.staffId
+              ? "Order desk"
+              : user.email.startsWith("demo-") && !user.email.includes("@")
                 ? "Demo owner"
                 : user.email,
           }
@@ -178,4 +332,3 @@ createServer(async (req, res) => {
 }).listen(port, "127.0.0.1", () =>
   console.log("WorkshopFlow http://127.0.0.1:" + port),
 );
-

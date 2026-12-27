@@ -20,19 +20,14 @@ export const sum = (rows, fn) => round(rows.reduce((v, r) => v + fn(r), 0));
 export const total = (o) =>
   round(sum(o.lines, (l) => l.qty * l.rate) - o.discount);
 export const net = (p) => round(p.salary + p.bonus - p.deduction - p.advance);
-export const paid = (o) => sum(o.payments, (p) => p.amount);
+export const paid = (o) => sum(o.payments.filter(confirmed), (p) => p.amount);
 export const due = (o) => round(total(o) - paid(o));
 export const active = (d) => d.orders.filter((o) => o.status !== "Cancelled");
 export function available(d, s) {
-  return round(
-    s.qty -
-      sum(active(d), (o) =>
-        sum(
-          o.lines.filter((l) => l.item === s.id && !l.external),
-          (l) => l.qty,
-        ),
-      ),
-  );
+  const used = active(d)
+    .flatMap((o) => o.lines)
+    .reduce((v, l) => v + (l.item === s.id ? stockUse(l) : 0), 0);
+  return Math.round((s.qty - used) * 10000) / 10000;
 }
 export const empty = (name) => ({
   name,
@@ -136,4 +131,256 @@ export function demo() {
     });
   }
   return d;
+}
+export const serviceTypes = [
+  "Fiber Laser Cutting",
+  "CO2 Laser Cutting",
+  "CNC Wood Router",
+  "Fiber Marking",
+  "CNC Bending",
+  "Modification",
+];
+export const units = [
+  "piece",
+  "sheet",
+  "sq ft",
+  "running foot",
+  "kg",
+  "minute",
+  "hour",
+  "job",
+];
+export const methods = ["Cash", "Bank transfer", "Card", "Other"];
+export const stockUse = (l) => (l.external ? 0 : (l.stockQty ?? l.qty));
+export const confirmed = (p) => p.confirmed !== false;
+export const nextId = (rows) =>
+  rows.reduce((id, r) => Math.max(id, r.id + 1), 1);
+export function assertInput(ok, msg) {
+  if (!ok) throw Error(msg);
+}
+const valid = (n) => Number.isFinite(n) && n >= 0 && n <= 999999999;
+const text = (s = "") => String(s).trim().slice(0, 150);
+export function priceLine(s, l, limited = false) {
+  assertInput(s, "Choose an item from the catalog.");
+  const cut = s.unit === "sheet" && l.cut === true;
+  const area = cut || (s.unit === "sq ft" && !!l.dimensions);
+  const count = area ? l.count : l.qty;
+  assertInput(
+    valid(count) && count > 0,
+    "Enter a positive quantity for " + s.name + ".",
+  );
+  if (area || ["piece", "sheet", "job"].includes(s.unit))
+    assertInput(
+      Number.isInteger(count),
+      "Enter a whole number of pieces, sheets or jobs.",
+    );
+  let qty = count;
+  if (area) {
+    assertInput(
+      valid(l.width) && valid(l.length) && l.width * l.length > 0,
+      "Enter the width and length in feet.",
+    );
+    qty = round(count * l.width * l.length);
+  }
+  const external = s.type === "Material" && l.external === true;
+  let stockQty = qty;
+  if (cut && !external) {
+    assertInput(
+      s.width > 0 && s.length > 0,
+      "Set full sheet dimensions in Catalog first.",
+    );
+    assertInput(
+      (l.width <= s.width && l.length <= s.length) ||
+        (l.width <= s.length && l.length <= s.width),
+      "This piece does not fit the sheet.",
+    );
+    stockQty = Math.ceil((qty / (s.width * s.length)) * 10000) / 10000;
+  }
+  const rate = external ? 0 : limited ? (cut ? s.areaRate : s.rate) : l.rate;
+  assertInput(
+    valid(rate) && valid(qty) && qty > 0 && valid(round(qty * rate)),
+    "Check the quantity and rate for " + s.name + ".",
+  );
+  return {
+    name: s.name,
+    item: s.id,
+    type: s.type,
+    unit: area ? "sq ft" : s.unit,
+    qty,
+    rate,
+    cost: external ? 0 : s.cost,
+    stockQty: external ? 0 : stockQty,
+    external,
+    cut,
+    dimensions: area,
+    ...(area ? { count, width: l.width, length: l.length } : {}),
+    details: text(l.details),
+    notes: text(l.notes),
+    category: s.category || "",
+    thickness: s.thickness || "",
+  };
+}
+export function createTicket(d, v, staffId = null) {
+  const quote = v.kind === "Quotation",
+    sale = v.kind === "Sale";
+  assertInput(
+    ["Order", "Sale", "Quotation"].includes(v.kind) &&
+      (!staffId || v.kind === "Order"),
+    "Choose an allowed order type.",
+  );
+  const q = v.quoteId && d.quotes.find((x) => x.id === v.quoteId);
+  if (v.quoteId)
+    assertInput(
+      !staffId &&
+        q?.status === "Pending" &&
+        q.due >= day() &&
+        v.kind === "Order",
+      "Only pending, valid quotes can be approved.",
+    );
+  const source = q || v;
+  assertInput(
+    Array.isArray(source.lines) && source.lines.length,
+    "Select a service or product first.",
+  );
+  const lines = source.lines.map((l) =>
+    q
+      ? structuredClone(l)
+      : priceLine(
+          d.stock.find((s) => s.id === l.item),
+          l,
+          !!staffId,
+        ),
+  );
+  let customer = v.customer || 0;
+  if (v.newCustomer) {
+    const name = text(v.newCustomer.name),
+      phone = text(v.newCustomer.phone);
+    assertInput(name && phone, "Enter a name and phone for the new customer.");
+    customer = nextId(d.customers);
+    d.customers.push({ id: customer, name, phone, opening: 0 });
+  }
+  const c = d.customers.find((x) => x.id === customer);
+  assertInput(!customer || c, "Choose a saved customer.");
+  assertInput(
+    !q?.customer || q.customer === customer,
+    "Use the customer on the quotation.",
+  );
+  const date = day();
+  const o = {
+    id: quote ? nextId(d.quotes) : Math.max(1001, nextId(d.orders)),
+    customer,
+    walkInName: customer ? "" : text(v.walkInName),
+    date,
+    due: sale ? date : v.due,
+    kind: v.kind,
+    discount: staffId ? 0 : source.discount,
+    lines,
+    notes: text(v.notes),
+    payments: [],
+    status: quote ? "Pending" : sale ? "Delivered" : "Queued",
+  };
+  assertInput(
+    /^\d{4}-\d{2}-\d{2}$/.test(o.due) && o.due >= date,
+    "Choose today or a later date.",
+  );
+  assertInput(
+    valid(o.discount) && total(o) >= 0,
+    "Discount must be within the subtotal.",
+  );
+  if (quote) {
+    d.quotes.unshift(o);
+    return o;
+  }
+  const amount = staffId ? 0 : v.amount || 0;
+  assertInput(
+    valid(amount) && amount <= total(o),
+    "Received amount exceeds the bill.",
+  );
+  if (amount) {
+    assertInput(
+      v.confirmed === true && methods.includes(v.method),
+      "Confirm that the payment was received.",
+    );
+    o.payments.push({ date, amount, method: v.method, confirmed: true });
+  }
+  assertInput(
+    (sale && due(o) === 0) || c?.phone,
+    "Select a customer with a phone number for credit or later pickup.",
+  );
+  if (q) {
+    q.status = "Converted";
+    q.orderId = o.id;
+    o.quoteId = q.id;
+  }
+  if (staffId) o.createdBy = staffId;
+  d.orders.unshift(o);
+  for (const s of d.stock.filter(
+    (s) =>
+      s.type !== "Service" && lines.some((l) => l.item === s.id && !l.external),
+  ))
+    assertInput(
+      available(d, s) >= 0,
+      "Not enough " + s.name + ". Reduce quantity or receive stock.",
+    );
+  return o;
+}
+export function summarize(d, start, end) {
+  const inside = (date) => date >= start && date <= end;
+  const orders = active(d).filter((o) => inside(o.date));
+  const receipts = [
+    ...active(d).flatMap((o) =>
+      o.payments.map((p) => ({
+        ...p,
+        order: o.id,
+        customer: o.customer,
+        walkInName: o.walkInName,
+      })),
+    ),
+    ...d.customers.flatMap((c) =>
+      (c.recoveries || []).map((p) => ({ ...p, customer: c.id })),
+    ),
+  ].filter((p) => confirmed(p) && inside(p.date));
+  const sales = sum(orders, total),
+    collections = sum(receipts, (p) => p.amount),
+    expenses = sum(
+      d.expenses.filter((e) => inside(e.date)),
+      (e) => e.amount,
+    ),
+    salaries = sum(
+      d.payroll.filter((p) => inside(p.paid)),
+      net,
+    );
+  const lines = orders.flatMap((o) => o.lines);
+  const cost = sum(lines, (l) => stockUse(l) * (l.cost || 0));
+  const outstanding =
+    sum(
+      active(d).filter((o) => o.date <= end),
+      (o) =>
+        total(o) -
+        sum(
+          o.payments.filter((p) => confirmed(p) && p.date <= end),
+          (p) => p.amount,
+        ),
+    ) +
+    sum(
+      d.customers,
+      (c) =>
+        c.opening -
+        sum(
+          (c.recoveries || []).filter((p) => confirmed(p) && p.date <= end),
+          (p) => p.amount,
+        ),
+    );
+  return {
+    orders,
+    receipts,
+    sales,
+    collections,
+    expenses,
+    salaries,
+    cost,
+    missing: lines.filter((l) => !l.external && !l.cost).length,
+    outstanding: round(outstanding),
+    profit: round(sales - cost - expenses - salaries),
+  };
 }
