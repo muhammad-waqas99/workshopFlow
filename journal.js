@@ -1,5 +1,9 @@
 import {
   due,
+  validMoney,
+  validDay,
+  statuses,
+  empty,
   paid,
   confirmed,
   sum,
@@ -108,10 +112,10 @@ export function simulate(session, path, body) {
 
 const validReceipt = (p) =>
   p.confirmed === true &&
-  Number.isFinite(p.amount) &&
+  validMoney(p.amount) &&
   p.amount > 0 &&
   methods.includes(p.method) &&
-  /^\d{4}-\d{2}-\d{2}$/.test(p.date) &&
+  validDay(p.date) &&
   p.date <= day();
 // Only job details and internal job cost are editable after posting.
 function sameInvoiceLines(next, previous) {
@@ -127,8 +131,7 @@ function sameInvoiceLines(next, previous) {
       ...original
     } = old;
     return (
-      (jobCost === undefined ||
-        (Number.isFinite(jobCost) && jobCost >= 0 && jobCost <= 999999999)) &&
+      (jobCost === undefined || validMoney(jobCost)) &&
       (details === undefined ||
         (typeof details === "string" && details.length <= 150)) &&
       JSON.stringify(sale) === JSON.stringify(original)
@@ -136,7 +139,113 @@ function sameInvoiceLines(next, previous) {
   });
 }
 
+// Full snapshots and offline deltas must preserve existing records in the same way.
+function validateRegisters(old, d) {
+  for (const group of [
+    "customers",
+    "staff",
+    "suppliers",
+    "expenses",
+    "purchases",
+  ]) {
+    const before = old[group],
+      rows = d[group];
+    if (JSON.stringify(before) === JSON.stringify(rows)) continue;
+    const previous = new Map(before.map((r) => [r.id, r]));
+    const seen = new Set();
+    for (const row of rows) {
+      const prior = previous.get(row?.id);
+      assertInput(
+        row && !seen.has(row.id) && Number.isSafeInteger(row.id) && row.id > 0,
+        "Check record IDs in " + group + ".",
+      );
+      seen.add(row.id);
+      if (JSON.stringify(prior) === JSON.stringify(row)) continue;
+      if (group === "purchases") {
+        const item = d.stock.find((s) => s.id === +row.item);
+        assertInput(!prior, "Previous stock receipts cannot be changed.");
+        assertInput(
+          item &&
+            item.type !== "Service" &&
+            !item.archived &&
+            validDay(row.date) &&
+            row.date <= day() &&
+            Number.isFinite(row.qty) &&
+            row.qty > 0 &&
+            (item.unit !== "piece" || Number.isInteger(row.qty)) &&
+            validMoney(row.cost) &&
+            (!+row.supplier || d.suppliers.some((s) => s.id === +row.supplier)),
+          "Check receipt date, item, quantity, supplier and unit cost.",
+        );
+        continue;
+      }
+      if (group === "expenses") {
+        assertInput(
+          !prior?.voidReason &&
+            validMoney(row.amount) &&
+            row.amount > 0 &&
+            validDay(row.date) &&
+            row.date <= day() &&
+            (row.method === undefined || methods.includes(row.method)) &&
+            typeof row.name === "string" &&
+            row.name.trim(),
+          "Check expense category, amount, method and date. Voided expenses stay on file.",
+        );
+        if (prior) {
+          const { history = [], ...original } = prior;
+          if (row.voidReason) {
+            const { voidReason, voidDate, ...retained } = row;
+            assertInput(
+              typeof voidReason === "string" &&
+                voidReason.trim() &&
+                validDay(voidDate) &&
+                JSON.stringify(retained) === JSON.stringify(prior),
+              "Void the original expense with a reason.",
+            );
+          } else
+            assertInput(
+              JSON.stringify(row.history) ===
+                JSON.stringify([...history, original]),
+              "Keep the original expense in its edit history.",
+            );
+        }
+        continue;
+      }
+      assertInput(
+        typeof row.name === "string" && row.name.trim(),
+        "Enter a name in " + group + ".",
+      );
+      if (group === "staff")
+        assertInput(
+          validMoney(row.salary) && (!row.joined || validDay(row.joined)),
+          "Check employee salary and joining date.",
+        );
+      if (group === "customers")
+        assertInput(
+          validMoney(row.opening ?? 0) &&
+            (!row.openingDate || validDay(row.openingDate)),
+          "Check the customer's opening balance and date.",
+        );
+    }
+    assertInput(
+      before.every((row) => seen.has(row.id)),
+      "Existing " + group + " cannot be removed.",
+    );
+  }
+}
+
 export function validateEdit(old, d) {
+  assertInput(
+    d &&
+      typeof d.name === "string" &&
+      d.name.trim() &&
+      Object.keys(empty("")).every(
+        (k) => k === "name" || Array.isArray(d[k]),
+      ) &&
+      (d.approvals === undefined || Array.isArray(d.approvals)),
+    "Incomplete workshop data. Reload and review your changes.",
+  );
+  validateRegisters(old, d);
   if (
     JSON.stringify(d?.approvals || []) !== JSON.stringify(old.approvals || [])
   )
@@ -157,8 +266,28 @@ export function validateEdit(old, d) {
     throw Error("Create orders and quotations through checkout.");
   for (const o of d.orders) {
     const prev = originals.get(o.id);
+    if (!prev) throw Error("Keep the original order ID.");
+    if (JSON.stringify(prev) === JSON.stringify(o)) continue;
+    assertInput(
+      statuses.includes(o.status) &&
+        !(prev.status === "Cancelled" && o.status !== "Cancelled"),
+      "Choose a valid production stage. Cancelled orders remain closed.",
+    );
+    if (o.due !== prev.due)
+      assertInput(
+        validDay(o.due) && o.due >= o.date,
+        "Choose a due date on or after the order date.",
+      );
+    if (o.staff !== prev.staff && o.staff)
+      assertInput(
+        d.staff.some((s) => s.id === o.staff),
+        "Choose an existing employee.",
+      );
     if (
-      !prev ||
+      !Array.isArray(o.payments) ||
+      o.quoteId !== prev.quoteId ||
+      o.postedRevision !== prev.postedRevision ||
+      o.serviceJob !== prev.serviceJob ||
       !sameInvoiceLines(o.lines, prev.lines) ||
       o.discount !== prev.discount ||
       o.date !== prev.date ||
@@ -188,11 +317,12 @@ export function validateEdit(old, d) {
     const before = prev?.recoveries || [],
       after = c.recoveries || [];
     if (
+      !Array.isArray(after) ||
       after.length < before.length ||
       after.some((p, i) =>
         i < before.length
           ? JSON.stringify(p) !== JSON.stringify(before[i])
-          : !validReceipt(p),
+          : !validReceipt(p) || (c.openingDate && p.date < c.openingDate),
       ) ||
       sum(after.filter(confirmed), (p) => p.amount) > (c.opening || 0)
     )

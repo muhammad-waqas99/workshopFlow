@@ -1,8 +1,15 @@
-import { day, summarize, salaryPayments, available } from "./model.js";
+import {
+  validDay,
+  day,
+  summarize,
+  salaryPayments,
+  available,
+} from "./model.js";
 
 export function periodExport(data, start, end) {
   const inside = (date) => date >= start && date <= end;
-  if (!start || !end || start > end) throw Error("Choose a valid date range.");
+  if (!validDay(start) || !validDay(end) || start > end)
+    throw Error("Choose a valid date range.");
   const changed = (row) => inside(row.createdOn) || inside(row.updatedOn);
   const { receipts, balances, ...summary } = summarize(data, start, end);
   const { orders: periodSales, ...metrics } = summary;

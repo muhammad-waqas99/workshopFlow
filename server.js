@@ -17,6 +17,7 @@ import {
   nextId,
   day,
   available,
+  validDay,
 } from "./model.js";
 
 import { dailyArchive } from "./daily.js";
@@ -287,6 +288,23 @@ createServer(async (req, res) => {
     });
     res.end(JSON.stringify(value));
   };
+  const invalid = (error) => {
+    if (
+      error instanceof TypeError ||
+      error instanceof RangeError ||
+      error instanceof SyntaxError
+    )
+      return reply(
+        400,
+        "Incomplete or invalid records. Review the form and try again.",
+      );
+    if (error.code?.startsWith("ERR_SQLITE"))
+      return reply(
+        500,
+        "Workshop storage is unavailable. Check disk space and your records before trying again.",
+      );
+    return reply(400, error.message);
+  };
   try {
     const host = req.headers.host;
     if (!["localhost:" + port, "127.0.0.1:" + port].includes(host))
@@ -347,7 +365,17 @@ createServer(async (req, res) => {
         if (raw.length > 16000000)
           return reply(413, "Local workspace limit reached");
       }
-      const body = JSON.parse(raw);
+      let body;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        return reply(
+          400,
+          "Invalid request data. Check the form and try again.",
+        );
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body))
+        return reply(400, "Expected a workshop request.");
       user = current();
       if (
         user &&
@@ -408,7 +436,7 @@ createServer(async (req, res) => {
           }
           restoreCopy(user, body);
         } catch (e) {
-          return reply(400, e.message);
+          return invalid(e);
         }
       } else if (path === "/api/logout") {
         db.prepare("DELETE FROM sessions WHERE token=?").run(token);
@@ -487,6 +515,11 @@ createServer(async (req, res) => {
       } else if (path === "/api/access" && user?.staffId) {
         return reply(403, "Only admins can manage access.");
       } else if (path === "/api/access" && user && !user.staffId) {
+        if (body.rev != null && body.rev !== user.rev)
+          return reply(
+            409,
+            "Staff records changed. Reload and select the employee again.",
+          );
         const staffId = +body.staffId;
         if (!JSON.parse(user.data).staff.some((s) => s.id === staffId))
           return reply(400, "Select an employee.");
@@ -558,33 +591,34 @@ createServer(async (req, res) => {
           // A lost response can be retried without posting twice.
         } else {
           const old = JSON.parse(user.data);
-          const workDay = body.workDay || day();
-          if (
-            typeof workDay !== "string" ||
-            workDay > day() ||
-            day(0, workDay + "T12:00") !== workDay
-          )
+          const workDay = body.workDay ?? day();
+          if (!validDay(workDay) || workDay > day())
             return reply(400, "Check the transaction date.");
-          let d = body.delta ? applyChanges(old, body.delta) : body.data;
+          let d;
+          if (path === "/api/ticket" && !body.ticket?.kind)
+            return reply(400, "Choose a valid order or approval.");
+          if (path === "/api/payroll" && !body.entry?.action)
+            return reply(400, "Choose a valid payroll action.");
           if (path === "/api/payroll") {
             d = old;
             try {
               postPayroll(d, body.entry, workDay);
             } catch (e) {
-              return reply(400, e.message);
+              return invalid(e);
             }
           } else if (path === "/api/ticket") {
             d = old;
             try {
               createTicket(d, body.ticket, user.staffId, workDay, body.rev + 1);
             } catch (e) {
-              return reply(400, e.message);
+              return invalid(e);
             }
           } else {
             try {
+              d = body.delta ? applyChanges(old, body.delta) : body.data;
               validateEdit(old, d);
             } catch (e) {
-              return reply(400, e.message);
+              return invalid(e);
             }
           }
           if (
@@ -638,7 +672,11 @@ createServer(async (req, res) => {
     );
   } catch (err) {
     console.error(err.message);
-    reply(400, "Could not complete request");
+    if (!res.headersSent)
+      reply(
+        500,
+        "The workshop server could not finish this request. Check your records before retrying.",
+      );
   }
 }).listen(port, "127.0.0.1", () =>
   console.log("WorkshopFlow http://127.0.0.1:" + port),

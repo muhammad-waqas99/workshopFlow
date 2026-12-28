@@ -15,7 +15,7 @@ test("pending edits preserve ordered additions, changed items and nested labels 
   data.expenses = [{ id: 1, amount: 45 }];
   data.customers = [{ id: 1, name: "Customer", opening: 0 }];
   const after = structuredClone(data);
-  after.expenses.unshift({ id: 2, amount: 80 });
+  after.expenses.unshift({ id: 2, amount: 80, name: "Tools", date: day() });
   after.customers[0].phone = "123";
   after.customers.push({ id: 2, name: "Other", opening: 0 });
   addLabel(after, "category", "Stock");

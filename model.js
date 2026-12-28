@@ -207,6 +207,13 @@ export function assertInput(ok, msg) {
   if (!ok) throw Error(msg);
 }
 const valid = (n) => Number.isFinite(n) && n >= 0 && n <= 999999999;
+export const validMoney = (value) => valid(value) && round(value) === value;
+export function validDay(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+    return false;
+  const date = new Date(value + "T12:00");
+  return Number.isFinite(date.getTime()) && day(0, date) === value;
+}
 const text = (s = "") => String(s).trim().slice(0, 150);
 export function catalogItems(d) {
   const extra = serviceTypes
@@ -238,6 +245,12 @@ export const durationText = (mins) =>
     .join(" ") || "0 min";
 export function priceLine(s, l, limited = false) {
   assertInput(s, "Choose an item from the catalog.");
+  assertInput(!l.cut || s.unit === "sheet", "Choose a sheet for cut billing.");
+  if (!limited && s.type === "Service" && l.jobCost != null)
+    assertInput(
+      validMoney(l.jobCost),
+      "Job cost must be zero or higher, with up to two decimal places.",
+    );
   const cut = s.unit === "sheet" && l.cut === true;
   const area = cut || (s.unit === "sq ft" && !!l.dimensions);
   const linear = s.unit === "running foot" && l.length != null;
@@ -298,7 +311,11 @@ export function priceLine(s, l, limited = false) {
         : s.rate
       : l.rate;
   assertInput(
-    valid(rate) && valid(qty) && qty > 0 && valid(round(qty * rate)),
+    validMoney(rate) &&
+      valid(qty) &&
+      qty > 0 &&
+      valid(round(qty * rate)) &&
+      (external || s.type === "Service" || stockQty >= 0.0001),
     "Check the quantity and rate for " + s.name + ".",
   );
   assertInput(
@@ -478,6 +495,7 @@ export function createTicket(
       "Customer details have changed. Review and resubmit this request.",
     );
   const date = workDay;
+  assertInput(validDay(date), "Choose a valid transaction date.");
   const o = {
     id: quote ? nextId(d.quotes) : Math.max(1001, nextId(d.orders)),
     customer,
@@ -494,11 +512,11 @@ export function createTicket(
     status: quote ? "Pending" : sale ? "Delivered" : "Queued",
   };
   assertInput(
-    /^\d{4}-\d{2}-\d{2}$/.test(o.due) && o.due >= date,
+    validDay(o.due) && o.due >= date,
     "Choose today or a later date.",
   );
   assertInput(
-    valid(o.discount) && total(o) >= 0,
+    validMoney(o.discount) && total(o) >= 0,
     "Discount must be within the subtotal.",
   );
   if (quote) {
@@ -518,9 +536,10 @@ export function createTicket(
   }
   const amount = staffId ? 0 : (v.amount ?? 0);
   assertInput(
-    valid(amount) && amount <= total(o),
-    "Received amount exceeds the bill.",
+    validMoney(amount),
+    "Enter a non-negative payment with up to two decimal places.",
   );
+  assertInput(amount <= total(o), "Received amount exceeds the bill.");
   if (amount) {
     assertInput(
       v.confirmed === true && methods.includes(v.method),
@@ -693,7 +712,8 @@ export function advancesFor(d, id) {
   return { issued, recovered, balance: round(issued - recovered) };
 }
 export function postPayroll(d, v, workDay = day()) {
-  const amountOk = (value) => valid(value) && round(value) === value;
+  assertInput(validDay(workDay), "Choose a valid transaction date.");
+  const amountOk = validMoney;
   const employee = d.staff.find((s) => s.id === +v.staff);
   if (v.action === "run") {
     assertInput(employee, "Select an employee.");
@@ -738,11 +758,8 @@ export function postPayroll(d, v, workDay = day()) {
   assertInput(v.confirmed === true, "Confirm the money was actually paid.");
   assertInput(amountOk(v.amount) && v.amount > 0, "Enter a positive amount.");
   assertInput(methods.includes(v.method), "Choose a payment method.");
-  const date = new Date(v.date + "T12:00");
   assertInput(
-    Number.isFinite(date.getTime()) &&
-      day(0, date) === v.date &&
-      v.date <= day(),
+    validDay(v.date) && v.date <= workDay,
     "Choose a valid payment date up to today.",
   );
   const payment = {
@@ -990,6 +1007,11 @@ export function validateCatalog(old, d) {
       [s.cost, s.rate, s.qty, s.min].every(valid),
       "Use valid non-negative stock, cost and rates.",
     );
+    if (!prev || s.rate !== prev.rate || s.cost !== prev.cost)
+      assertInput(
+        validMoney(s.rate) && validMoney(s.cost),
+        "Enter cost and selling rate with up to two decimal places.",
+      );
     if (s.type === "Service") {
       assertInput(!s.qty && !s.min, "Service jobs do not hold stock.");
       if (s.defaultMinutes != null)
@@ -1015,6 +1037,8 @@ export function validateCatalog(old, d) {
         s.category !== "Hardware" || s.unit === "piece",
         "Hardware is sold in pieces.",
       );
+      if (s.unit === "piece" && (!prev || prev.qty !== s.qty))
+        assertInput(Number.isInteger(s.qty), "Enter a whole number of pieces.");
       assertInput(
         !sheetCategories.includes(s.category) || s.unit === "sheet",
         "Use sheets for this category.",
@@ -1031,7 +1055,7 @@ export function validateCatalog(old, d) {
               valid(s.length) &&
               s.width > 0 &&
               s.length > 0 &&
-              valid(s.areaRate ?? 0),
+              validMoney(s.areaRate ?? 0),
             "Check sheet dimensions and cut rate.",
           );
       }
