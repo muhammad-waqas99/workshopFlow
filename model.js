@@ -312,7 +312,7 @@ export function priceLine(s, l, limited = false) {
     grade: s.grade || "",
   };
 }
-export function createTicket(d, v, staffId = null) {
+export function createTicket(d, v, staffId = null, workDay = day()) {
   if (v.kind === "Reject") {
     const q = d.quotes.find((q) => q.id === v.id);
     assertInput(
@@ -321,7 +321,7 @@ export function createTicket(d, v, staffId = null) {
     );
     Object.assign(q, {
       status: "Rejected",
-      rejectedOn: day(),
+      rejectedOn: workDay,
       reason: text(v.reason),
     });
     return q;
@@ -338,7 +338,7 @@ export function createTicket(d, v, staffId = null) {
     assertInput(
       !staffId &&
         q?.status === "Pending" &&
-        q.due >= day() &&
+        q.due >= workDay &&
         v.kind === "Order",
       "Only pending, valid quotes can be approved.",
     );
@@ -374,21 +374,28 @@ export function createTicket(d, v, staffId = null) {
       v.kind === "Order" && lines.some((line) => line.type === "Service"),
       "Choose at least one service for this job.",
     );
-  let customer = v.customer || 0;
+  let customer = v.customer || 0,
+    pendingCustomer;
   if (v.newCustomer) {
     const name = text(v.newCustomer.name),
       phone = text(v.newCustomer.phone);
     assertInput(name && phone, "Enter a name and phone for the new customer.");
     customer = nextId(d.customers);
-    d.customers.push({ id: customer, name, phone, opening: 0 });
+    pendingCustomer = {
+      id: customer,
+      name,
+      phone,
+      opening: 0,
+      createdOn: workDay,
+    };
   }
-  const c = d.customers.find((x) => x.id === customer);
+  const c = pendingCustomer || d.customers.find((x) => x.id === customer);
   assertInput(!customer || c, "Choose a saved customer.");
   assertInput(
     !q?.customer || q.customer === customer,
     "Use the customer on the quotation.",
   );
-  const date = day();
+  const date = workDay;
   const o = {
     id: quote ? nextId(d.quotes) : Math.max(1001, nextId(d.orders)),
     customer,
@@ -423,6 +430,7 @@ export function createTicket(d, v, staffId = null) {
       previous.replacedBy = o.id;
       o.revisionOf = previous.id;
     }
+    if (pendingCustomer) d.customers.push(pendingCustomer);
     d.quotes.unshift(o);
     return o;
   }
@@ -449,6 +457,16 @@ export function createTicket(d, v, staffId = null) {
     (sale && due(o) === 0) || c?.phone,
     "Select a customer with a phone number for credit or later pickup.",
   );
+  const proposed = { ...d, orders: [o, ...d.orders] };
+  for (const s of d.stock.filter(
+    (s) =>
+      s.type !== "Service" && lines.some((l) => l.item === s.id && !l.external),
+  ))
+    assertInput(
+      available(proposed, s) >= 0,
+      "Not enough " + s.name + ". Reduce quantity or receive stock.",
+    );
+  if (pendingCustomer) d.customers.push(pendingCustomer);
   if (q) {
     q.status = "Converted";
     q.approvedOn = date;
@@ -457,14 +475,6 @@ export function createTicket(d, v, staffId = null) {
   }
   if (staffId) o.createdBy = staffId;
   d.orders.unshift(o);
-  for (const s of d.stock.filter(
-    (s) =>
-      s.type !== "Service" && lines.some((l) => l.item === s.id && !l.external),
-  ))
-    assertInput(
-      available(d, s) >= 0,
-      "Not enough " + s.name + ". Reduce quantity or receive stock.",
-    );
   return o;
 }
 export const directCost = (l) => l.jobCost ?? stockUse(l) * (l.cost || 0);
@@ -578,7 +588,7 @@ export function advancesFor(d, id) {
   );
   return { issued, recovered, balance: round(issued - recovered) };
 }
-export function postPayroll(d, v) {
+export function postPayroll(d, v, workDay = day()) {
   const amountOk = (value) => valid(value) && round(value) === value;
   const employee = d.staff.find((s) => s.id === +v.staff);
   if (v.action === "run") {
@@ -600,7 +610,7 @@ export function postPayroll(d, v) {
       employeeName: employee.name,
       id: nextId(d.payroll),
       month: v.month,
-      recorded: day(),
+      recorded: workDay,
       salary: employee.salary,
       bonus: v.bonus,
       deduction: v.deduction,
@@ -799,7 +809,11 @@ export function validateCatalog(old, d) {
     if (
       prev &&
       s.archived !== prev.archived &&
-      JSON.stringify({ ...prev, archived: s.archived }) === JSON.stringify(s)
+      JSON.stringify({
+        ...prev,
+        archived: s.archived,
+        updatedOn: s.updatedOn,
+      }) === JSON.stringify(s)
     )
       continue;
     assertInput(

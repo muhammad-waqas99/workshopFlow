@@ -1,6 +1,8 @@
+import { applyChanges, validateEdit } from "./journal.js";
 import { createServer } from "node:http";
 import {
   createHash,
+  createHmac,
   randomBytes,
   scryptSync,
   timingSafeEqual,
@@ -12,13 +14,8 @@ import {
   demo,
   createTicket,
   postPayroll,
-  validateCatalog,
+  nextId,
   day,
-  due,
-  paid,
-  sum,
-  confirmed,
-  methods,
   available,
 } from "./model.js";
 
@@ -51,39 +48,15 @@ function saveRevision(user, prevRev, d, fingerprint) {
     throw error;
   }
 }
+const scope = (user) =>
+  createHash("sha256")
+    .update("workshop/" + user.salt + "/" + user.id)
+    .digest("hex");
 const identity = (user) => user.id + "/" + (user.staffId || "admin");
-const validReceipt = (p) =>
-  p.confirmed === true &&
-  Number.isFinite(p.amount) &&
-  p.amount > 0 &&
-  methods.includes(p.method) &&
-  /^\d{4}-\d{2}-\d{2}$/.test(p.date) &&
-  p.date <= day();
-// Only job details and internal job cost are editable after posting.
-function sameInvoiceLines(next, previous) {
-  if (!Array.isArray(next) || next.length !== previous.length) return false;
-  return next.every((line, i) => {
-    const old = previous[i];
-    if (old.type !== "Service")
-      return JSON.stringify(line) === JSON.stringify(old);
-    const { jobCost, details, ...sale } = line;
-    const {
-      jobCost: originalCost,
-      details: originalDetails,
-      ...original
-    } = old;
-    return (
-      (jobCost === undefined ||
-        (Number.isFinite(jobCost) && jobCost >= 0 && jobCost <= 999999999)) &&
-      (details === undefined ||
-        (typeof details === "string" && details.length <= 150)) &&
-      JSON.stringify(sale) === JSON.stringify(original)
-    );
-  });
-}
 function staffView(d, id) {
   return {
     ...empty(d.name),
+    catalogLabels: d.catalogLabels || [],
     stock: d.stock.map(
       ({
         id,
@@ -143,11 +116,117 @@ function staffView(d, id) {
       })),
   };
 }
+// Backups contain business records only. Identity and sessions never leave the database.
+db.exec(
+  "CREATE TABLE IF NOT EXISTS backups(id INTEGER PRIMARY KEY,ownerId INTEGER,created TEXT,revision INTEGER,reason TEXT,data TEXT);CREATE TABLE IF NOT EXISTS backupKeys(ownerId INTEGER PRIMARY KEY,secret TEXT)",
+);
+function documentFor(user, row) {
+  const file = {
+    format: "workshopFlow-full",
+    version: 1,
+    workspace: scope(user),
+    created: row.created,
+    rev: row.revision,
+    data: JSON.parse(row.data),
+  };
+  db.prepare("INSERT OR IGNORE INTO backupKeys VALUES (?,?)").run(
+    user.id,
+    key(),
+  );
+  const signingKey = db
+    .prepare("SELECT secret FROM backupKeys WHERE ownerId=?")
+    .get(user.id);
+  const signature = createHmac("sha256", signingKey.secret)
+    .update(JSON.stringify(file))
+    .digest("hex");
+  return { ...file, signature };
+}
+function snapshot(user, reason) {
+  const created = new Date().toISOString();
+  const result = db
+    .prepare(
+      "INSERT INTO backups(ownerId,created,revision,reason,data) VALUES(?,?,?,?,?)",
+    )
+    .run(user.id, created, user.rev, reason, user.data);
+  return result.lastInsertRowid;
+}
+function loadCopy(user, body) {
+  if (body.file) {
+    const file = body.file;
+    if (
+      file.format !== "workshopFlow-full" ||
+      file.version !== 1 ||
+      file.workspace !== scope(user)
+    )
+      throw Error(
+        "Select a full backup from this workshop. Period exports cannot be restored.",
+      );
+    const checked = documentFor(user, {
+      data: JSON.stringify(file.data),
+      created: file.created,
+      revision: file.rev,
+    });
+    if (checked.signature !== file.signature)
+      throw Error("The backup is altered or belongs to another installation.");
+    return checked;
+  }
+  const row = db
+    .prepare("SELECT * FROM backups WHERE ownerId=? AND id=?")
+    .get(user.id, body.id);
+  if (!row) throw Error("Backup not found.");
+  return documentFor(user, row);
+}
+function restoreCopy(user, body) {
+  const copy = loadCopy(user, body);
+  if (body.confirm !== true || body.preview !== copy.signature)
+    throw Error("Review and confirm this exact backup before restoring.");
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    snapshot(user, "Before restore");
+    const changed = db
+      .prepare("UPDATE owners SET data=?,rev=rev+1 WHERE id=? AND rev=?")
+      .run(JSON.stringify(copy.data), user.id, body.rev);
+    if (!changed.changes)
+      throw Error("Records changed. Review the current version first.");
+    db.prepare("DELETE FROM lastWrite WHERE ownerId=?").run(user.id);
+    // Old login mappings must not point to a removed or different employee.
+    const current = JSON.parse(user.data);
+    for (const { staffId } of db
+      .prepare("SELECT staffId FROM staffAccess WHERE ownerId=?")
+      .all(user.id)) {
+      const before = current.staff.find((s) => s.id === staffId),
+        after = copy.data.staff.find((s) => s.id === staffId);
+      if (
+        !before ||
+        !after ||
+        before.name !== after.name ||
+        before.phone !== after.phone
+      ) {
+        db.prepare("DELETE FROM staffAccess WHERE ownerId=? AND staffId=?").run(
+          user.id,
+          staffId,
+        );
+        db.prepare(
+          "DELETE FROM sessions WHERE ownerId=? AND token IN (SELECT token FROM limitedSessions WHERE staffId=?)",
+        ).run(user.id, staffId);
+      }
+    }
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+}
+
 const files = {
   "/gsap.js": "node_modules/gsap/dist/gsap.min.js",
   "/": "index.html",
   "/app.js": "app.js",
   "/model.js": "model.js",
+  "/worker.js": "worker.js",
+  "/offline.js": "offline.js",
+  "/journal.js": "journal.js",
+  "/backup.js": "backup.js",
   "/sharing.js": "sharing.js",
   "/style.css": "style.css",
   "/icons.js": "node_modules/lucide/dist/umd/lucide.min.js",
@@ -192,7 +271,7 @@ createServer(async (req, res) => {
     const current = () =>
       db
         .prepare(
-          "SELECT owners.id, owners.email,data,rev,limitedSessions.staffId FROM owners JOIN sessions ON id=sessions.ownerId LEFT JOIN limitedSessions USING(token) WHERE token=? AND expires>?",
+          "SELECT owners.id, owners.email, owners.salt, data,rev,expires,limitedSessions.staffId FROM owners JOIN sessions ON id=sessions.ownerId LEFT JOIN limitedSessions USING(token) WHERE token=? AND expires>?",
         )
         .get(token, Date.now());
     let user = current();
@@ -206,7 +285,7 @@ createServer(async (req, res) => {
       req.setEncoding("utf8");
       for await (const chunk of req) {
         raw += chunk;
-        if (raw.length > 8000000)
+        if (raw.length > 16000000)
           return reply(413, "Local workspace limit reached");
       }
       const body = JSON.parse(raw);
@@ -224,15 +303,48 @@ createServer(async (req, res) => {
         ].includes(path)
       )
         return reply(409, "The signed-in account changed. Reload the page.");
-      if (path === "/api/logout") {
+      if (user && body.workspace && body.workspace !== scope(user))
+        return reply(
+          409,
+          "Different workshop. Sign in to the original workshop.",
+        );
+      if (["/api/backup", "/api/restore"].includes(path) && user) {
+        if (user.staffId) return reply(403, "Only admins can manage backups.");
+        if (
+          body.actor !== identity(user) ||
+          body.workspace !== scope(user) ||
+          user.rev !== body.rev
+        )
+          return reply(
+            409,
+            "Account or records changed. Reload and review first.",
+          );
+        try {
+          if (path === "/api/backup") {
+            if (body.action === "list")
+              return reply(
+                200,
+                db
+                  .prepare(
+                    "SELECT id,created,revision,reason FROM backups WHERE ownerId=? ORDER BY id DESC",
+                  )
+                  .all(user.id),
+              );
+            if (body.action === "create") body.id = snapshot(user, "Manual");
+            return reply(200, loadCopy(user, body));
+          }
+          restoreCopy(user, body);
+        } catch (e) {
+          return reply(400, e.message);
+        }
+      } else if (path === "/api/logout") {
         db.prepare("DELETE FROM sessions WHERE token=?").run(token);
         res.setHeader(
           "Set-Cookie",
           "workshopSession=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
         );
         return reply(200, null);
-      }
-      if (["/api/register", "/api/login", "/api/demo"].includes(path)) {
+      } else if (["/api/register", "/api/login", "/api/demo"].includes(path)) {
         const sample = path === "/api/demo";
         let email = sample
           ? "demo-" + key()
@@ -373,84 +485,33 @@ createServer(async (req, res) => {
           // A lost response can be retried without posting twice.
         } else {
           const old = JSON.parse(user.data);
-          let d = body.data;
+          const workDay = body.workDay || day();
+          if (
+            typeof workDay !== "string" ||
+            workDay > day() ||
+            day(0, workDay + "T12:00") !== workDay
+          )
+            return reply(400, "Check the transaction date.");
+          let d = body.delta ? applyChanges(old, body.delta) : body.data;
           if (path === "/api/payroll") {
             d = old;
             try {
-              postPayroll(d, body.entry);
+              postPayroll(d, body.entry, workDay);
             } catch (e) {
               return reply(400, e.message);
             }
           } else if (path === "/api/ticket") {
             d = old;
             try {
-              createTicket(d, body.ticket, user.staffId);
+              createTicket(d, body.ticket, user.staffId, workDay);
             } catch (e) {
               return reply(400, e.message);
             }
           } else {
-            if (
-              JSON.stringify(d?.payroll) !== JSON.stringify(old.payroll) ||
-              JSON.stringify(d?.advances) !== JSON.stringify(old.advances)
-            )
-              return reply(400, "Record salary and advances through Payroll.");
             try {
-              validateCatalog(old, d);
+              validateEdit(old, d);
             } catch (e) {
               return reply(400, e.message);
-            }
-            const originals = new Map(old.orders.map((o) => [o.id, o]));
-            if (
-              !Array.isArray(d?.orders) ||
-              d.orders.length !== old.orders.length ||
-              new Set(d.orders.map((o) => o.id)).size !== old.orders.length ||
-              JSON.stringify(d.quotes) !== JSON.stringify(old.quotes)
-            )
-              return reply(
-                400,
-                "Create orders and quotations through checkout.",
-              );
-            for (const o of d.orders) {
-              const prev = originals.get(o.id);
-              if (
-                !prev ||
-                !sameInvoiceLines(o.lines, prev.lines) ||
-                o.discount !== prev.discount ||
-                o.date !== prev.date ||
-                o.createdBy !== prev.createdBy ||
-                (o.status === "Cancelled" && paid(o) > 0) ||
-                o.customerName !== prev.customerName ||
-                o.customerPhone !== prev.customerPhone ||
-                o.customer !== prev.customer ||
-                o.payments.length < prev.payments.length ||
-                o.payments.some((p, i) =>
-                  i < prev.payments.length
-                    ? JSON.stringify(p) !== JSON.stringify(prev.payments[i])
-                    : !validReceipt(p) ||
-                      due(o) < 0 ||
-                      o.status === "Cancelled" ||
-                      p.date < o.date,
-                )
-              )
-                return reply(
-                  400,
-                  "Existing invoice details are locked. Confirm new receipts first.",
-                );
-            }
-            for (const c of d.customers) {
-              const prev = old.customers.find((x) => x.id === c.id);
-              const before = prev?.recoveries || [],
-                after = c.recoveries || [];
-              if (
-                after.length < before.length ||
-                after.some((p, i) =>
-                  i < before.length
-                    ? JSON.stringify(p) !== JSON.stringify(before[i])
-                    : !validReceipt(p),
-                ) ||
-                sum(after.filter(confirmed), (p) => p.amount) > (c.opening || 0)
-              )
-                return reply(400, "Confirm the receipt first.");
             }
           }
           if (
@@ -460,6 +521,8 @@ createServer(async (req, res) => {
             )
           )
             return reply(400, "Invalid workshop data.");
+          if (JSON.stringify(d).length > 15000000)
+            return reply(413, "Workspace limit reached. Export a backup.");
           if (!saveRevision(user, body.rev, d, fingerprint))
             return reply(
               409,
@@ -474,6 +537,12 @@ createServer(async (req, res) => {
       user
         ? {
             actor: identity(user),
+            workspace: scope(user),
+            expires: user.expires,
+            staffId: user.staffId,
+            nextOrder: user.staffId
+              ? Math.max(1001, nextId(JSON.parse(user.data).orders))
+              : undefined,
             role: user.staffId ? "staff" : "admin",
             access: user.staffId
               ? []
