@@ -19,7 +19,9 @@ import {
   available,
 } from "./model.js";
 
-const db = new DatabaseSync(process.env.DB_FILE || "workshopFlow.db");
+import { dailyArchive } from "./daily.js";
+const dbPath = process.env.DB_FILE || "workshopFlow.db";
+const db = new DatabaseSync(dbPath);
 db.exec(`CREATE TABLE IF NOT EXISTS owners(id INTEGER PRIMARY KEY,email TEXT UNIQUE,salt TEXT,hash TEXT,data TEXT,rev INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,ownerId INTEGER,expires INTEGER);`);
 db.exec(
@@ -151,6 +153,7 @@ function snapshot(user, reason) {
   return result.lastInsertRowid;
 }
 function loadCopy(user, body) {
+  if (body.daily) body = { file: archive.read(scope(user), body.daily) };
   if (body.file) {
     const file = body.file;
     if (
@@ -235,6 +238,39 @@ const files = {
 };
 const port = Number(process.env.PORT || 3000);
 const key = () => randomBytes(32).toString("hex");
+const archive = dailyArchive(dbPath);
+function captureDay(owner) {
+  const workspace = scope(owner);
+  archive.capture(workspace, (created) => {
+    const current = db
+      .prepare("SELECT id,salt,rev,data FROM owners WHERE id=?")
+      .get(owner.id);
+    return documentFor(current, {
+      created,
+      revision: current.rev,
+      data: current.data,
+    });
+  });
+}
+function dailySweep() {
+  try {
+    for (const owner of db.prepare("SELECT id,salt FROM owners").all()) {
+      try {
+        captureDay(owner);
+      } catch (error) {
+        console.error(
+          "Daily backup failed for workspace",
+          owner.id,
+          error.message,
+        );
+      }
+    }
+  } catch (error) {
+    console.error("Daily backup check failed", error.message);
+  }
+}
+dailySweep();
+setInterval(dailySweep, 60000).unref();
 createServer(async (req, res) => {
   const reply = (code, value) => {
     res.writeHead(code, {
@@ -321,6 +357,20 @@ createServer(async (req, res) => {
           );
         try {
           if (path === "/api/backup") {
+            if (body.action === "daily") {
+              try {
+                captureDay(user);
+                return reply(200, {
+                  destination: archive.destination,
+                  rows: archive.list(scope(user)),
+                });
+              } catch {
+                return reply(
+                  503,
+                  "Check write permissions and available disk space on the workshop server.",
+                );
+              }
+            }
             if (body.action === "list")
               return reply(
                 200,

@@ -3307,7 +3307,7 @@ actions.compareSync = async () => {
 pages.Backups = [
   "database-backup",
   () => `
- <div class="backupGrid">
+ <section class="card backupBox dailyPanel" id="dailyStatus" aria-live="polite">Checking daily backups…</section><div class="backupGrid">
  <section class="card backupBox">${head("Full backup", icon("database-backup", 22))}
  <p>Save all workshop records and download a signed JSON file. Restore on this installation with the same admin account. Logins and passwords are excluded.</p>
  <div class="tools">${btn("Create & download", "createBackup", "download", "primary")}${btn("Restore from file", "uploadBackup", "upload")}</div>
@@ -3320,7 +3320,7 @@ pages.Backups = [
  <div class="tools">${date("exportStart", "From", day(-6))}${date("exportEnd", "Through")}</div>
  <div class="tools">${btn("Download JSON", "exportPeriod", "download")}</div></section>
  <section class="card backupBox">${head("Saved backups", btn("Refresh", "backupList", "refresh-cw"))}
- <p>Keep a private copy outside this device. Saved versions share the same local database. Restoring creates a safety copy first.</p>
+ <p>Keep a private copy outside this device. Manual versions and safety copies stay in the main database until separately removed. Restoring creates a safety copy first.</p>
  <div id="backupList" aria-live="polite">Loading backups…</div></section></div>`,
 ];
 actions.range = (n) => {
@@ -3371,7 +3371,52 @@ async function backupRequest(action, body = {}) {
         );
   }
 }
+async function dailyHistory() {
+  const el = $("#dailyStatus");
+  if (!el) return;
+  try {
+    const { destination, rows } = await backupRequest("daily");
+    const last = rows[0];
+    el.innerHTML =
+      "<div>" +
+      head(
+        "Daily backups",
+        badge(last?.localDay === day() ? "Saved today" : "Check backup"),
+      ) +
+      "<p>" +
+      (last
+        ? "Latest copy " +
+          esc(timestamp(last.created)) +
+          " · version " +
+          last.revision
+        : "No daily copies yet.") +
+      "</p><p>First snapshot each local day while the server runs. The latest 30 days with backups are kept in <b>" +
+      esc(destination) +
+      "</b>. Keep a separate download for disk failure.</p></div>" +
+      "<details><summary>Daily history (" +
+      rows.length +
+      ")</summary>" +
+      table(
+        ["Day", "Version", "Actions"],
+        rows.map((r) => [
+          fmt(r.localDay),
+          r.revision,
+          '<div class="tools">' +
+            btn("Download", "readBackup:d" + r.localDay, "download") +
+            btn("Preview restore", "previewBackup:d" + r.localDay, "history") +
+            "</div>",
+        ]),
+      ) +
+      "</details>";
+    icons();
+  } catch (e) {
+    el.textContent = "Daily backup status unavailable. " + e.message;
+  }
+}
+const backupSource = (id) =>
+  String(id).startsWith("d") ? { daily: String(id).slice(1) } : { id: +id };
 actions.backupList = async () => {
+  dailyHistory();
   const node = $("#backupList");
   if (!node) return;
   try {
@@ -3411,7 +3456,7 @@ actions.createBackup = async () => {
 };
 actions.readBackup = async (id) => {
   try {
-    const file = await backupRequest("read", { id: +id });
+    const file = await backupRequest("read", backupSource(id));
     downloadJson(file, "full-v" + file.rev);
   } catch (e) {
     fail(e.message);
@@ -3439,7 +3484,7 @@ actions.uploadBackup = () => {
 };
 actions.previewBackup = async (id, file) => {
   try {
-    const source = id ? { id: +id } : { file };
+    const source = id ? backupSource(id) : { file };
     const expected = rev;
     const copy = await backupRequest("read", source);
     if (page !== "Backups" || rev !== expected || modal.open) return;

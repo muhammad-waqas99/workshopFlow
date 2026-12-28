@@ -2024,3 +2024,18 @@ dialog .backupBox {
     display: none;
   }
 }
+.dailyPanel {
+  margin-bottom: 18px;
+}
+.dailyPanel summary,
+#archivedChanges summary {
+  cursor: pointer;
+  color: #2851c8;
+  font-weight: 600;
+}
+.dailyPanel b {
+  overflow-wrap: anywhere;
+}
+.dailyPanel .scroll {
+  margin-top: 12px;
+}
