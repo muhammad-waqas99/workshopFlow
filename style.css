@@ -185,9 +185,157 @@ header,
   padding: 17px 0 0;
   gap: 8px;
 }
-.account button {
-  margin-left: auto;
+.account {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  padding-top: 10px;
 }
+.account button {
+  margin: 0;
+  width: 100%;
+  justify-content: flex-start;
+  padding: 8px 11px;
+  color: #e2e7f2;
+  background: transparent;
+  border: 0;
+  text-align: left;
+}
+.account .profileIdentity {
+  min-width: 0;
+  flex: 1;
+}
+.profileButton .avatar {
+  flex: none;
+}
+.profileButton {
+  gap: 6px;
+}
+.account .signOut {
+  gap: 12px;
+  min-height: 38px;
+}
+.account .signOut svg {
+  margin-left: 8px;
+}
+.account button:focus-visible {
+  outline: 2px solid #9fb5ff;
+  outline-offset: -2px;
+}
+#headerProfile {
+  background: none;
+  border: 0;
+  padding: 4px;
+  flex: none;
+  color: #69778d;
+}
+#headerProfile:hover,
+#headerProfile[aria-expanded="true"] {
+  background: #edf2fc;
+  color: var(--green);
+}
+#profilePanel {
+  position: fixed;
+  z-index: 15;
+  width: min(292px, calc(100vw - 24px));
+  max-height: calc(100dvh - 85px);
+  overflow: auto;
+  top: 61px;
+  right: 28px;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: white;
+  color: #172539;
+  box-shadow:
+    0 14px 44px #18264322,
+    0 2px 6px #1826430d;
+  font-size: 14px;
+}
+#profilePanel[data-anchor="sidebar"] {
+  inset: auto auto 124px 12px;
+  max-height: calc(100dvh - 136px);
+}
+.profileDetails,
+.profileWorkshop {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 12px;
+  overflow-wrap: anywhere;
+}
+.profileDetails .avatar {
+  flex: none;
+  width: 40px;
+  height: 40px;
+}
+.profileDetails small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 3px;
+}
+.profileWorkshop {
+  padding-top: 5px;
+  padding-bottom: 14px;
+  color: #455369;
+  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 5px;
+}
+#profilePanel button {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 11px;
+  min-height: 43px;
+  border: 0;
+  padding: 10px 12px;
+  background: none;
+}
+#profilePanel button:hover,
+#profilePanel button:focus-visible {
+  background: #f1f5fe;
+}
+#profilePanel .signOut {
+  color: #ae2d42;
+}
+#profilePanel .signOut:hover,
+#profilePanel .signOut:focus-visible {
+  background: #fff0f2;
+}
+#profileStatus {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: normal;
+}
+@media (max-width: 780px) {
+  #profilePanel {
+    right: 12px;
+  }
+}
+@media (max-width: 560px) {
+  header {
+    gap: 6px;
+    padding-inline: 10px;
+  }
+  #headerProfile > svg,
+  header [data-action="lookup"] span {
+    display: none;
+  }
+  header [data-action="lookup"],
+  header [data-action="alerts"] {
+    min-height: 36px;
+    min-width: 32px;
+  }
+}
+@media print {
+  #profilePanel {
+    display: none;
+  }
+}
+
 nav {
   overflow: auto;
   scrollbar-width: thin;
@@ -2290,9 +2438,6 @@ dialog .backupBox {
   #syncStatus {
     padding: 4px 7px;
     font-size: 11px;
-  }
-  header .avatar {
-    display: none;
   }
 }
 .dailyPanel {

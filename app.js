@@ -283,6 +283,8 @@ function updateStatus() {
   node.dataset.state = info.status;
   node.textContent = info.status + (info.pending ? " · " + info.pending : "");
   node.title = info.issue || "Connection and pending changes";
+  const profileStatus = $("#profileStatus");
+  if (profileStatus) profileStatus.textContent = node.textContent;
   if (modal.open && $("#syncDetails") && info.status !== "Syncing" && !busy)
     actions.syncPanel();
 }
@@ -351,11 +353,17 @@ async function logout() {
   try {
     await api("logout", {});
     cart = null;
+    returnTo = null;
+    $("#printDocument")?.remove();
     modal.innerHTML = "";
     document.body.classList.remove("open");
     auth();
   } catch (e) {
-    fail(e);
+    if (e.name === "TypeError" || e.name === "TimeoutError")
+      fail(
+        "Could not verify logout. Reconnect and try again before leaving this device.",
+      );
+    else fail(e);
   } finally {
     busy = false;
   }
@@ -425,8 +433,61 @@ const ordersTable = (rows, debt = false) =>
     ]),
   );
 const pages = { Dashboard: ["layout-dashboard", dashboard] };
+function profileButton(location) {
+  const side = location === "sidebar",
+    role = limited ? "Staff" : "Admin";
+  return `<button type="button" class="profileButton" id="${location}Profile" data-action="profile:${location}" aria-label="Open profile · ${role}" aria-controls="profilePanel" aria-expanded="false">
+    <span class="avatar" aria-hidden="true">${limited ? "ST" : "AD"}</span>
+    ${side ? '<span class="profileIdentity"><strong>' + role + "</strong><small>" + esc(email) + "</small></span>" : ""}
+    ${icon(side ? "chevron-up" : "chevron-down", 15)}
+  </button>`;
+}
+function profilePanel() {
+  return `<section id="profilePanel" aria-label="Profile" hidden>
+    <div class="profileDetails"><span class="avatar" aria-hidden="true">${limited ? "ST" : "AD"}</span>
+    <div><strong>${limited ? "Staff" : "Admin"}</strong><small>${esc(email)}</small></div></div>
+    <div class="profileWorkshop">${icon("store", 16)}<span>${esc(data.name)}</span></div>
+    <button type="button" data-action="profileSync">${icon("refresh-cw", 16)}Sync details<span id="profileStatus"></span></button>
+    ${btn("Log out", "profileLogout", "log-out", "signOut")}
+  </section>`;
+}
+function closeProfile(restoreFocus = false) {
+  const trigger = $('.profileButton[aria-expanded="true"]');
+  if (!trigger) return;
+  $("#profilePanel").hidden = true;
+  trigger.setAttribute("aria-expanded", "false");
+  if (restoreFocus) trigger.focus({ preventScroll: true });
+}
+function toggleProfile(location) {
+  const trigger = $("#" + location + "Profile"),
+    panel = $("#profilePanel");
+  const opening =
+    panel.hidden || trigger.getAttribute("aria-expanded") !== "true";
+  closeProfile();
+  if (!opening) return;
+  trigger.setAttribute("aria-expanded", "true");
+  panel.dataset.anchor = location;
+  panel.hidden = false;
+  panel.querySelector("button").focus({ preventScroll: true });
+}
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && $("#profilePanel:not([hidden])")) {
+    event.preventDefault();
+    closeProfile(true);
+  }
+});
+document.addEventListener("focusin", (event) => {
+  if (!event.target.closest("#profilePanel,.profileButton")) closeProfile();
+});
+window.addEventListener("resize", () => closeProfile());
 const actions = {
   logout,
+  profile: toggleProfile,
+  profileSync: () => {
+    closeProfile(true);
+    actions.syncPanel();
+  },
+  profileLogout: logout,
   menu: () => document.body.classList.toggle("open"),
   page: (p) => {
     page = p;
@@ -445,6 +506,7 @@ const actions = {
   },
 };
 document.addEventListener("click", (e) => {
+  if (!e.target.closest("#profilePanel,.profileButton")) closeProfile();
   if ($("#matches") && !e.target.closest(".buyer")) hideMatches();
   const el = e.target.closest("[data-action]");
   if (!el || busy) return;
@@ -506,8 +568,9 @@ function render() {
     .join("");
   root.innerHTML = `<aside>${logo}<div class="workspace">${icon("store", 19)}<div><strong>${esc(data.name)}</strong><small>Main branch</small></div></div>
  <nav>${entries}</nav>
- <div class="account"><span class="avatar">${limited ? "ST" : "AD"}</span><div><strong>${limited ? "Staff" : "Admin"}</strong><small>${esc(email)}</small></div>${btn("", "logout", "log-out", "plain")}</div></aside>
- <main><header>${btn("", "menu", "menu", "mobile plain")}<div class="crumb">${icon("panels-top-left")} Workspace ${icon("chevron-right", 14)} <b>${page}</b></div><div class="spacer"></div><button id="syncStatus" data-action="syncPanel" aria-live="polite"></button>${limited ? "" : btn("Search", "lookup", "search", "plain")}${limited ? "" : btn("", "alerts", "bell", "plain")}<span class="avatar">${limited ? "ST" : "AD"}</span></header>
+ <div class="account">${profileButton("sidebar")}${btn("Log out", "logout", "log-out", "signOut")}</div></aside>
+ ${profilePanel()}
+ <main><header>${btn("", "menu", "menu", "mobile plain")}<div class="crumb">${icon("panels-top-left")} Workspace ${icon("chevron-right", 14)} <b>${page}</b></div><div class="spacer"></div><button id="syncStatus" data-action="syncPanel" aria-live="polite"></button>${limited ? "" : '<button type="button" class="plain" data-action="lookup" aria-label="Search">' + icon("search", 16) + "<span>Search</span></button>"}${limited ? "" : btn("", "alerts", "bell", "plain")}${profileButton("header")}</header>
  <article><div class="row title"><div><h1>${page}</h1><p>${page === "Dashboard" ? "Last " + period + " " + (period === 1 ? "day" : "days") + " · " + fmt(day(1 - period)) + (period === 1 ? "" : " – " + fmt(day())) : limited ? (page === "Orders" ? "Your orders · Staff access" : "Staff access · View only") : esc(data.name) + " · Main branch"}</p></div><div class="tools">${page === "Dashboard" || (limited && page === "Orders") ? btn("Counter sale", "newOrder:Sale", "shopping-cart") : ""}${page === "Counter sale" ? btn("Start sale", "newOrder:Sale", "plus", "primary") : page === "Quotations" ? btn("New quotation", "newOrder:Quotation", "plus", "primary") : (["Dashboard", "Orders", "Production"].includes(page) ? btn("Cutting and Modification Services", "cutting", "scissors") : "") + btn("New order", "newOrder", "plus", "primary")}</div></div>
  <div id="view" data-view="${page}" class="${["Payroll", "Inventory", "Ledger", "Team", "Services", "Backups", "Catalog", "Approvals"].includes(page) || (limited && page === "Orders") ? "operational" : ""}">${pages[page][1]()}</div></article></main>`;
   icons();

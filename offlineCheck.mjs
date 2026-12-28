@@ -373,6 +373,13 @@ try {
   await staleTab.waitForSelector("#toast.issue");
   assert.match(await staleTab.innerText("#toast"), /Sync pending/);
   await staleTab.close();
+  await p.click("#headerProfile");
+  assert.match(await p.innerText("#profilePanel"), /Staff/);
+  await click("profileLogout");
+  await p.waitForSelector("#toast.issue");
+  assert.match(await p.innerText("#toast"), /Sync pending/);
+  assert.ok(await p.isVisible("#profilePanel"));
+  await p.keyboard.press("Escape");
   await click("syncPanel");
   const own = await download(() => act("localCopy"));
   assert.deepEqual(Object.keys(own.data), ["orders", "approvals"]);
@@ -388,6 +395,10 @@ try {
   assert.equal(desk.approvals[0].createdBy, 2);
   assert.equal(desk.approvals[0].status, "Pending");
   assert.equal(desk.approvals[0].lines[0].cost, undefined);
+  await p.click("#headerProfile");
+  await click("profileLogout");
+  await p.waitForSelector(".login");
+  assert.equal(await session(), null);
   console.log(
     "Staff offline order, scoped recovery, admin restrictions and stale-tab logout guard passed.",
   );

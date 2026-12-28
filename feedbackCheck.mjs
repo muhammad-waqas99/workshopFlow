@@ -185,6 +185,71 @@ try {
   console.log(
     "Temporary server outage on reload and invalid request feedback passed.",
   );
+  for (const [width, height] of [
+    [1366, 760],
+    [1080, 720],
+    [390, 844],
+    [320, 640],
+  ]) {
+    await p.setViewportSize({ width, height });
+    await p.click("#headerProfile .avatar");
+    assert.equal(
+      await p.getAttribute("#headerProfile", "aria-expanded"),
+      "true",
+    );
+    assert.match(await p.innerText("#profilePanel"), /Admin/);
+    assert.match(await p.innerText("#profilePanel"), /Log out/);
+    const box = await p.locator("#profilePanel").boundingBox();
+    assert.ok(
+      box.x >= 0 && box.x + box.width <= width && box.y + box.height <= height,
+    );
+    assert.ok(
+      await p.evaluate(() => document.body.scrollWidth <= window.innerWidth),
+    );
+    if (width === 1366 || width === 320) await capture("profile" + width);
+    await p.keyboard.press("Escape");
+    assert.ok(await p.isHidden("#profilePanel"));
+    assert.ok(
+      await p
+        .locator("#headerProfile")
+        .evaluate((b) => b === document.activeElement),
+    );
+    await p.keyboard.press("Enter");
+    await click("profileSync");
+    await p.waitForSelector("dialog #syncDetails");
+    await close();
+    if (width <= 1080) await click("menu");
+    assert.equal(await p.innerText('aside [data-action="logout"]'), "Log out");
+    assert.ok(
+      await p
+        .locator('aside [data-action="logout"]')
+        .evaluate(
+          (b) =>
+            b.getBoundingClientRect().bottom <= window.innerHeight &&
+            b.getBoundingClientRect().left >= 0,
+        ),
+    );
+    await p.click("#sidebarProfile .avatar");
+    await p.waitForSelector("#profilePanel");
+    await p.click("#sidebarProfile");
+    assert.ok(await p.isHidden("#profilePanel"));
+    if (width <= 1080) await click("menu");
+  }
+  await p.click("#headerProfile");
+  await p.click("h1");
+  assert.ok(await p.isHidden("#profilePanel"));
+  await p.click("#headerProfile");
+  await click("profileLogout");
+  await p.waitForSelector(".login");
+  assert.equal(
+    await (await p.request.get(origin + "/api/session")).json(),
+    null,
+  );
+  await p.reload();
+  await p.waitForSelector(".login");
+  console.log(
+    "Header and sidebar profile, keyboard, mobile and logout passed.",
+  );
   assert.deepEqual(errors, []);
   assert.deepEqual(outbound, []);
   console.log(
