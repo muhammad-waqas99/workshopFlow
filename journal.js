@@ -153,6 +153,7 @@ function validateRegisters(old, d) {
     if (JSON.stringify(before) === JSON.stringify(rows)) continue;
     const previous = new Map(before.map((r) => [r.id, r]));
     const seen = new Set();
+    const received = new Map();
     for (const row of rows) {
       const prior = previous.get(row?.id);
       assertInput(
@@ -174,9 +175,12 @@ function validateRegisters(old, d) {
             row.qty > 0 &&
             (item.unit !== "piece" || Number.isInteger(row.qty)) &&
             validMoney(row.cost) &&
-            (!+row.supplier || d.suppliers.some((s) => s.id === +row.supplier)),
+            (row.supplier == null ||
+              +row.supplier === 0 ||
+              d.suppliers.some((s) => s.id === +row.supplier)),
           "Check receipt date, item, quantity, supplier and unit cost.",
         );
+        received.set(item.id, (received.get(item.id) || 0) + row.qty);
         continue;
       }
       if (group === "expenses") {
@@ -227,6 +231,17 @@ function validateRegisters(old, d) {
           "Check the customer's opening balance and date.",
         );
     }
+    for (const [id, qty] of received) {
+      const item = d.stock.find((s) => s.id === id),
+        prior = old.stock.find((s) => s.id === id);
+      assertInput(
+        prior &&
+          !prior.archived &&
+          Math.round((item.qty - prior.qty) * 1e4) === Math.round(qty * 1e4) &&
+          Math.round(qty * 1e4) > 0,
+        "Receipt quantity must match the increase in stock.",
+      );
+    }
     assertInput(
       before.every((row) => seen.has(row.id)),
       "Existing " + group + " cannot be removed.",
@@ -273,6 +288,17 @@ export function validateEdit(old, d) {
         !(prev.status === "Cancelled" && o.status !== "Cancelled"),
       "Choose a valid production stage. Cancelled orders remain closed.",
     );
+    if (Array.isArray(o.payments))
+      for (const receipt of o.payments.slice(prev.payments.length)) {
+        assertInput(
+          validReceipt(receipt),
+          "Confirm the receipt and enter a valid payment date and amount.",
+        );
+        assertInput(
+          receipt.date >= o.date,
+          "Enter a receipt date on or after the invoice date (" + o.date + ").",
+        );
+      }
     if (o.due !== prev.due)
       assertInput(
         validDay(o.due) && o.due >= o.date,
@@ -302,10 +328,7 @@ export function validateEdit(old, d) {
       o.payments.some((p, i) =>
         i < prev.payments.length
           ? JSON.stringify(p) !== JSON.stringify(prev.payments[i])
-          : !validReceipt(p) ||
-            due(o) < 0 ||
-            o.status === "Cancelled" ||
-            p.date < o.date,
+          : due(o) < 0 || o.status === "Cancelled",
       )
     )
       throw Error(

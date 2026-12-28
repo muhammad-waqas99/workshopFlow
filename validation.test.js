@@ -109,6 +109,11 @@ test("register edits retain contacts, employee history, expenses and prior stock
   expectError((x) => (x.customers[0].opening = -2));
   expectError((x) => (x.expenses[0].amount = 500));
   expectError((x) => (x.purchases[0].qty = 8));
+  expectError((x) => x.purchases.unshift({ ...x.purchases[0], id: 2 }));
+  const receipt = structuredClone(d);
+  receipt.purchases.unshift({ ...receipt.purchases[0], id: 2 });
+  receipt.stock[0].qty += 5;
+  validateEdit(d, receipt);
   expectError((x) => (x.stock[0].qty = 1.5));
   const changed = structuredClone(d);
   changed.expenses[0] = {
