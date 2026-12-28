@@ -164,7 +164,7 @@ test("approval converts only once. Confirmed receipts, incurred job costs and pe
   assert.equal(today().profit, 475);
   assert.equal(summarize(d, day(-1), day(-1)).sales, 0);
 });
-test("staff access can only submit jobs, cannot see costs or change receipts and can be revoked", async (t) => {
+test("staff requests need admin approval, hide costs and payments, and respect revocation", async (t) => {
   const origin = "http://127.0.0.1:31487";
   const proc = spawn(process.execPath, ["server.js"], {
     env: { ...process.env, DB_FILE: ":memory:", PORT: "31487" },
@@ -215,10 +215,56 @@ test("staff access can only submit jobs, cannot see costs or change receipts and
   const response = await call("ticket", s, { rev: view.rev, ticket });
   assert.equal(response.status, 200);
   const { data } = await response.json();
-  assert.equal(data.orders.length, 1);
-  assert.equal(data.orders[0].payments.length, 0);
-  assert.equal(data.orders[0].lines[0].cost, undefined);
-  assert.equal(total(data.orders[0]), 600);
+  assert.equal(data.orders.length, 0);
+  assert.equal(data.approvals.length, 1);
+  const pending = data.approvals[0];
+  assert.equal(pending.status, "Pending");
+  assert.deepEqual(pending.payments, []);
+  assert.equal(pending.lines[0].cost, undefined);
+  assert.equal(total(pending), 600);
+  const decision = { kind: "ApproveStaff", id: pending.id };
+  const queued = await session(a);
+  assert.equal(queued.data.customers.length, view.data.customers.length);
+  const otherStaff = { ...creds, email: "other@example.invalid", staffId: 2 };
+  assert.equal((await call("access", a, otherStaff)).status, 200);
+  const other = await login("login", otherStaff);
+  assert.deepEqual((await session(other)).data.approvals, []);
+  assert.equal(
+    (await call("ticket", other, { rev: queued.rev, ticket: decision })).status,
+    400,
+  );
+  for (const kind of ["ApproveStaff", "RejectStaff"])
+    assert.equal(
+      (
+        await call("ticket", s, {
+          rev: queued.rev,
+          ticket: { ...decision, kind },
+        })
+      ).status,
+      400,
+    );
+  const altered = structuredClone(queued);
+  altered.data.approvals[0].status = "Approved";
+  assert.equal((await call("save", a, altered)).status, 400);
+  const approve = {
+    rev: queued.rev,
+    ticket: decision,
+    requestId: "approvalRetry123456",
+  };
+  assert.equal((await call("ticket", a, approve)).status, 200);
+  assert.equal((await call("ticket", a, approve)).status, 200);
+  const approved = (await session(s)).data;
+  assert.equal(approved.customers.length, view.data.customers.length + 1);
+  assert.deepEqual((await session(other)).data.orders, []);
+  assert.equal(approved.orders.length, 1);
+  assert.equal(approved.orders[0].payments.length, 0);
+  assert.equal(approved.orders[0].lines[0].cost, undefined);
+  assert.equal(total(approved.orders[0]), 600);
+  assert.equal(approved.approvals[0].orderId, approved.orders[0].id);
+  assert.equal(
+    (await call("ticket", a, { rev: queued.rev + 1, ticket: decision })).status,
+    400,
+  );
   const admin = await session(a);
   const entry = {
     action: "advance",

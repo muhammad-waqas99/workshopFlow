@@ -56,6 +56,13 @@ const scope = (user) =>
     .digest("hex");
 const identity = (user) => user.id + "/" + (user.staffId || "admin");
 function staffView(d, id) {
+  const ownRecords = (rows) =>
+    rows
+      .filter((o) => o.createdBy === id)
+      .map((o) => ({
+        ...o,
+        lines: o.lines.map(({ cost, jobCost, ...line }) => line),
+      }));
   return {
     ...empty(d.name),
     catalogLabels: d.catalogLabels || [],
@@ -114,12 +121,8 @@ function staffView(d, id) {
       }),
     ),
     customers: d.customers.map(({ id, name, phone }) => ({ id, name, phone })),
-    orders: d.orders
-      .filter((o) => o.createdBy === id)
-      .map((o) => ({
-        ...o,
-        lines: o.lines.map(({ cost, jobCost, ...line }) => line),
-      })),
+    orders: ownRecords(d.orders),
+    approvals: ownRecords(d.approvals || []),
   };
 }
 // Backups contain business records only. Identity and sessions never leave the database.
@@ -316,6 +319,21 @@ createServer(async (req, res) => {
         )
         .get(token, Date.now());
     let user = current();
+    if (req.method === "GET" && path === "/api/revision")
+      return reply(
+        200,
+        user
+          ? {
+              actor: identity(user),
+              rev: user.rev,
+              pending: user.staffId
+                ? undefined
+                : (JSON.parse(user.data).approvals || []).filter(
+                    (r) => r.status === "Pending",
+                  ).length,
+            }
+          : null,
+      );
     if (req.method === "POST") {
       if (
         req.headers.origin !== "http://" + host ||
@@ -595,8 +613,8 @@ createServer(async (req, res) => {
             workspace: scope(user),
             expires: user.expires,
             staffId: user.staffId,
-            nextOrder: user.staffId
-              ? Math.max(1001, nextId(JSON.parse(user.data).orders))
+            nextApproval: user.staffId
+              ? nextId(JSON.parse(user.data).approvals || [])
               : undefined,
             role: user.staffId ? "staff" : "admin",
             access: user.staffId

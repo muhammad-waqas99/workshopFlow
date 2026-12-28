@@ -74,7 +74,9 @@ export function syncInfo() {
 export function recoveryCopy(record = current) {
   const { session, queue } = record;
   const data =
-    session.role === "staff" ? { orders: session.data.orders } : session.data;
+    session.role === "staff"
+      ? { orders: session.data.orders, approvals: session.data.approvals || [] }
+      : session.data;
   return {
     format: "workshopFlow-recovery",
     saved: new Date().toISOString(),

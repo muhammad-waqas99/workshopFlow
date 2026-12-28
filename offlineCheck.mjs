@@ -367,7 +367,7 @@ try {
   await act("add:4");
   await submit();
   await submit();
-  await p.waitForSelector("dialog .statement");
+  await p.waitForSelector("dialog .requestDetail");
   await close();
   await staleTab.click('[data-action="logout"]');
   await staleTab.waitForSelector("#toast.issue");
@@ -375,17 +375,19 @@ try {
   await staleTab.close();
   await click("syncPanel");
   const own = await download(() => act("localCopy"));
-  assert.deepEqual(Object.keys(own.data), ["orders"]);
+  assert.deepEqual(Object.keys(own.data), ["orders", "approvals"]);
   assert.equal(own.queue.length, 1);
-  assert.equal(own.data.orders[0].lines[0].cost, undefined);
+  assert.equal(own.data.approvals[0].lines[0].cost, undefined);
   await close();
   await ctx.setOffline(false);
   await waitStatus("Synced");
   const desk = await state();
-  assert.equal(desk.orders.length, 1);
-  assert.equal(desk.orders[0].id, own.data.orders[0].id);
-  assert.equal(desk.orders[0].createdBy, 2);
-  assert.equal(desk.orders[0].lines[0].cost, undefined);
+  assert.equal(desk.orders.length, 0);
+  assert.equal(desk.approvals.length, 1);
+  assert.equal(desk.approvals[0].id, own.data.approvals[0].id);
+  assert.equal(desk.approvals[0].createdBy, 2);
+  assert.equal(desk.approvals[0].status, "Pending");
+  assert.equal(desk.approvals[0].lines[0].cost, undefined);
   console.log(
     "Staff offline order, scoped recovery, admin restrictions and stale-tab logout guard passed.",
   );

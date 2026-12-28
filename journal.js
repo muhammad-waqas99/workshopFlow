@@ -89,7 +89,7 @@ export function simulate(session, path, body) {
       body.rev + 1,
     );
     if (staff) {
-      order.id = next.nextOrder++;
+      if (next.nextApproval != null) order.id = next.nextApproval++;
       for (const s of d.stock)
         if (s.type !== "Service") {
           s.available = available(d, s);
@@ -138,6 +138,10 @@ function sameInvoiceLines(next, previous) {
 
 export function validateEdit(old, d) {
   if (
+    JSON.stringify(d?.approvals || []) !== JSON.stringify(old.approvals || [])
+  )
+    throw Error("Review staff requests through Approvals.");
+  if (
     JSON.stringify(d?.payroll) !== JSON.stringify(old.payroll) ||
     JSON.stringify(d?.advances) !== JSON.stringify(old.advances)
   )
@@ -159,6 +163,8 @@ export function validateEdit(old, d) {
       o.discount !== prev.discount ||
       o.date !== prev.date ||
       o.createdBy !== prev.createdBy ||
+      o.approvalId !== prev.approvalId ||
+      o.kind !== prev.kind ||
       (o.status === "Cancelled" && paid(o) > 0) ||
       o.customerName !== prev.customerName ||
       o.customerPhone !== prev.customerPhone ||

@@ -323,8 +323,9 @@ try {
   await action("add:1");
   await button();
   await button();
-  await expectOpen(".statement");
-  assert.equal((await get()).orders.length, 1);
+  await expectOpen(".requestDetail");
+  assert.equal((await get()).orders.length, 0);
+  assert.equal((await get()).approvals[0].status, "Pending");
   assert.equal(await p.locator('dialog [data-action^="pay:"]').count(), 0);
   assert.deepEqual(rejected, [["/api/payroll", 400]]);
   assert.deepEqual(errors, []);

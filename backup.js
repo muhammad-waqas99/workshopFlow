@@ -14,6 +14,9 @@ export function periodExport(data, start, end) {
   const quotes = data.quotes.filter((q) =>
     [q.date, q.revisedOn, q.rejectedOn, q.approvedOn].some(inside),
   );
+  const approvals = (data.approvals || []).filter(
+    (r) => inside(r.date) || inside(r.decidedOn),
+  );
   const purchases = data.purchases.filter((p) => inside(p.date));
   const advances = data.advances.filter((r) => inside(r.date));
   const expenses = data.expenses.filter(
@@ -30,16 +33,18 @@ export function periodExport(data, start, end) {
       inside(o.updatedOn),
   );
   const contacts = new Set(
-    [...invoices, ...quotes, ...receipts, ...balances].map((r) => r.customer),
+    [...invoices, ...approvals, ...quotes, ...receipts, ...balances].map(
+      (r) => r.customer,
+    ),
   );
   const employees = new Set(
-    [...invoices, ...payroll, ...advances].flatMap((p) => [
+    [...invoices, ...approvals, ...payroll, ...advances].flatMap((p) => [
       +p.staff,
       p.createdBy,
     ]),
   );
   const items = new Set(
-    [...invoices, ...quotes]
+    [...invoices, ...approvals, ...quotes]
       .flatMap((r) => r.lines.map((l) => l.item))
       .concat(purchases.map((p) => +p.item)),
   );
@@ -57,6 +62,7 @@ export function periodExport(data, start, end) {
     receipts,
     balances,
     orders: invoices,
+    approvals,
     catalogLabels: data.catalogLabels || [],
     quotes,
     expenses,

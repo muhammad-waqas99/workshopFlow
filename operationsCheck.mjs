@@ -321,7 +321,14 @@ try {
       ).status(),
       403,
     );
+  await secondary.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin
+      ? route.continue()
+      : route.abort(),
+  );
   const staffPage = await secondary.newPage();
+  staffPage.on("pageerror", (e) => errors.push(e.message));
+  staffPage.setDefaultTimeout(8000);
   await staffPage.goto(origin);
   await staffPage.waitForSelector("nav");
   assert.deepEqual(await staffPage.locator("nav button").allTextContents(), [
@@ -338,8 +345,73 @@ try {
   await staffPage.click('[data-action="choose:1"]');
   await staffPage.click("dialog form button.primary");
   await staffPage.click("dialog form button.primary");
-  await staffPage.waitForSelector("dialog .statement");
-  assert.equal((await state()).orders[0].lines[0].rate, 1500);
+  await staffPage.waitForSelector("dialog .requestDetail");
+  await staffPage.click('dialog [data-action="close"]');
+  const jobRequest = (await state()).approvals[0];
+  assert.equal(jobRequest.status, "Pending");
+  assert.equal(jobRequest.lines[0].rate, 1500);
+  const beforeSale = await state();
+  await staffPage.click('[data-action="newOrder:Sale"]');
+  await staffPage.fill("#productSearch", product.name);
+  await staffPage.click('dialog [data-action="add:' + product.id + '"]');
+  await staffPage.click("dialog form button.primary");
+  assert.match(
+    await staffPage.innerText("dialog form button.primary"),
+    /Submit for approval/,
+  );
+  assert.equal(await staffPage.locator("#confirmed").count(), 0);
+  await staffPage.click("dialog form button.primary");
+  await staffPage.waitForSelector("dialog .requestDetail");
+  const waiting = await state(),
+    request = waiting.approvals[0];
+  assert.equal(request.kind, "Sale");
+  assert.deepEqual(waiting.orders, beforeSale.orders);
+  assert.deepEqual(waiting.stock, beforeSale.stock);
+  const operatorPending = await session(secondary.request);
+  assert.equal(operatorPending.data.orders.length, 0);
+  assert.equal(operatorPending.data.stock.at(-1).available, 10);
+  assert.equal(operatorPending.data.approvals[0].lines[0].cost, undefined);
+  await staffPage.click('dialog [data-action="close"]');
+  await click("page:Approvals");
+  await p.waitForSelector('[data-action="requestDetail:' + request.id + '"]');
+  await capture("approvalList");
+  await click("requestDetail:" + request.id);
+  assert.equal(await field("amount").inputValue(), String(product.rate));
+  await submit();
+  assert.match(await p.innerText("#error"), /Confirm/);
+  assert.deepEqual((await state()).orders, beforeSale.orders);
+  await p.check("#confirmed");
+  await submit();
+  await p.waitForSelector("dialog .statement");
+  const approved = await state();
+  assert.equal(approved.orders.length, beforeSale.orders.length + 1);
+  assert.equal(approved.orders[0].approvalId, request.id);
+  assert.equal(approved.orders[0].createdBy, 2);
+  assert.equal(approved.orders[0].payments[0].amount, product.rate);
+  assert.equal(approved.approvals[0].status, "Approved");
+  await close();
+  await p.setViewportSize({ width: 375, height: 780 });
+  await capture("approvalMobile");
+  assert.equal(
+    await p.evaluate(() => document.body.scrollWidth <= window.innerWidth),
+    true,
+  );
+  await click("requestDetail:" + jobRequest.id);
+  await act("rejectRequest:" + jobRequest.id);
+  await fill("reason", "Check job details");
+  await done();
+  assert.equal((await state()).approvals[1].status, "Rejected");
+  assert.deepEqual((await state()).orders, approved.orders);
+  await staffPage.click('[data-action="retrySync"]');
+  await staffPage.waitForSelector('button:has-text("Pending (0)")');
+  await staffPage.click('[data-action="requests:History"]');
+  await staffPage.click('[data-action="requestDetail:' + jobRequest.id + '"]');
+  assert.match(await staffPage.innerText("dialog"), /Check job details/);
+  const operatorAfter = await session(secondary.request);
+  assert.equal(operatorAfter.data.orders.length, 1);
+  assert.equal(operatorAfter.data.stock.at(-1).available, 9);
+  assert.equal(operatorAfter.data.orders[0].lines[0].cost, undefined);
+  await p.setViewportSize({ width: 1366, height: 900 });
   await staffPage.close();
   await p.reload();
   await p.waitForSelector(".metric");
@@ -350,7 +422,7 @@ try {
   assert.equal(await session(secondary.request), null);
   await secondary.close();
   console.log(
-    "Admin enabled, tested and revoked an isolated staff login. Redaction, permissions and hourly job passed.",
+    "Isolated staff login, redaction, sale approval, payment confirmation, hourly job rejection, history and revocation passed.",
   );
   const finalState = await state();
   await click("page:Backups");

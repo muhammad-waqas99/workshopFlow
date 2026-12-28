@@ -345,6 +345,50 @@ export function createTicket(
   workDay = day(),
   postedRevision,
 ) {
+  // The server supplies staffId. Only the owner can decide a pending request.
+  let request;
+  if (v.kind === "ApproveStaff" || v.kind === "RejectStaff") {
+    request = (d.approvals || []).find((r) => r.id === v.id);
+    assertInput(
+      !staffId && request?.status === "Pending",
+      "Choose a pending staff request as admin.",
+    );
+    assertInput(workDay >= request.date, "Approval cannot predate submission.");
+    if (v.kind === "RejectStaff") {
+      Object.assign(request, {
+        status: "Rejected",
+        decidedOn: workDay,
+        reason: text(v.reason),
+      });
+      return request;
+    }
+    const catalog = catalogItems(d);
+    for (const line of request.lines) {
+      const item = catalog.find((s) => s.id === line.item);
+      assertInput(
+        item,
+        "Restore " + line.name + " before approval, or reject and resubmit.",
+      );
+      if (line.cut)
+        assertInput(
+          item.width === line.sheetWidth && item.length === line.sheetLength,
+          "Sheet size has changed. Review and resubmit this request.",
+        );
+    }
+    // Only the pickup date and confirmed collection are entered at approval.
+    v = {
+      kind: request.kind,
+      customer: request.customer,
+      newCustomer: request.newCustomer,
+      walkInName: request.walkInName,
+      notes: request.notes,
+      serviceJob: request.serviceJob,
+      due: v.due || request.due,
+      amount: v.amount,
+      method: v.method,
+      confirmed: v.confirmed,
+    };
+  }
   if (v.kind === "Reject") {
     const q = d.quotes.find((q) => q.id === v.id);
     assertInput(
@@ -362,7 +406,7 @@ export function createTicket(
     sale = v.kind === "Sale";
   assertInput(
     ["Order", "Sale", "Quotation"].includes(v.kind) &&
-      (!staffId || v.kind === "Order"),
+      (!staffId || v.kind !== "Quotation"),
     "Choose an allowed order type.",
   );
   const q = v.quoteId && d.quotes.find((x) => x.id === v.quoteId);
@@ -387,13 +431,13 @@ export function createTicket(
         (!previous.customer || v.customer === previous.customer),
       "Revise a pending quote for the same customer.",
     );
-  const source = q || v;
+  const source = request || q || v;
   assertInput(
     Array.isArray(source.lines) && source.lines.length,
     "Select a service or product first.",
   );
   const lines = source.lines.map((l) =>
-    q
+    q || request
       ? structuredClone(l)
       : priceLine(
           catalogItems(d).find((s) => s.id === l.item),
@@ -427,6 +471,12 @@ export function createTicket(
     !q?.customer || q.customer === customer,
     "Use the customer on the quotation.",
   );
+  if (request?.customer)
+    assertInput(
+      c.name === request.customerName &&
+        (c.phone || "") === request.customerPhone,
+      "Customer details have changed. Review and resubmit this request.",
+    );
   const date = workDay;
   const o = {
     id: quote ? nextId(d.quotes) : Math.max(1001, nextId(d.orders)),
@@ -466,7 +516,7 @@ export function createTicket(
     d.quotes.unshift(o);
     return o;
   }
-  const amount = staffId ? 0 : v.amount || 0;
+  const amount = staffId ? 0 : (v.amount ?? 0);
   assertInput(
     valid(amount) && amount <= total(o),
     "Received amount exceeds the bill.",
@@ -486,7 +536,7 @@ export function createTicket(
     });
   }
   assertInput(
-    (sale && due(o) === 0) || c?.phone,
+    (sale && (staffId || due(o) === 0)) || c?.phone,
     "Select a customer with a phone number for credit or later pickup.",
   );
   const proposed = { ...d, orders: [o, ...d.orders] };
@@ -498,6 +548,28 @@ export function createTicket(
       available(proposed, s) >= 0,
       "Not enough " + s.name + ". Reduce quantity or receive stock.",
     );
+  if (staffId) {
+    // No invoice, contact, payment or stock movement until the admin decides.
+    const queue = (d.approvals ??= []);
+    o.id = nextId(queue);
+    o.status = "Pending";
+    o.createdBy = staffId;
+    if (pendingCustomer) {
+      o.customer = 0;
+      o.newCustomer = { name: c.name, phone: c.phone };
+    }
+    queue.unshift(o);
+    return o;
+  }
+  if (request) {
+    Object.assign(request, {
+      status: "Approved",
+      decidedOn: date,
+      orderId: o.id,
+    });
+    o.approvalId = request.id;
+    o.createdBy = request.createdBy;
+  }
   if (pendingCustomer) d.customers.push(pendingCustomer);
   if (q) {
     q.status = "Converted";
@@ -505,7 +577,6 @@ export function createTicket(
     q.orderId = o.id;
     o.quoteId = q.id;
   }
-  if (staffId) o.createdBy = staffId;
   if (postedRevision) o.postedRevision = postedRevision;
   d.orders.unshift(o);
   return o;
@@ -894,9 +965,12 @@ export function validateCatalog(old, d) {
     }
     if (prev && (s.type !== prev.type || s.unit !== prev.unit)) {
       const used =
-        [...old.orders, ...old.quotes].some((o) =>
-          o.lines.some((l) => l.item === s.id),
-        ) || old.purchases.some((p) => +p.item === s.id);
+        [
+          ...old.orders,
+          ...old.quotes,
+          ...(old.approvals || []).filter((r) => r.status === "Pending"),
+        ].some((o) => o.lines.some((l) => l.item === s.id)) ||
+        old.purchases.some((p) => +p.item === s.id);
       assertInput(
         !used,
         "This item is in use. Add another variant for a different type or unit.",

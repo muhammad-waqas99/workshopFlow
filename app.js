@@ -180,6 +180,7 @@ function auth(register = false) {
       search = "";
       accountTab = "Named";
       quoteTab = "Pending";
+      requestTab = "Pending";
       from = to = null;
       reportType = "Sales";
       ledgerAccount = "all";
@@ -284,9 +285,11 @@ const actions = {
     page = p;
     search = "";
     quoteTab = "Pending";
+    requestTab = "Pending";
     document.body.classList.remove("open");
     render();
     window.scrollTo(0, 0);
+    if (p === "Approvals" || (limited && p === "Orders")) checkRequests();
   },
   close: () => {
     dismissToast();
@@ -305,6 +308,10 @@ function render() {
   dismissToast();
   if (limited && !["Orders", "Inventory", "Services"].includes(page))
     page = "Orders";
+  const browseScroll =
+    page === "Catalog" && $(".catalogTree")?.open
+      ? [$(".groupRail").scrollTop, $(".groupPanel:not([hidden])").scrollTop]
+      : null;
   const groups = limited
     ? { "Order desk": ["Orders", "Inventory", "Services"] }
     : {
@@ -312,6 +319,7 @@ function render() {
           "Dashboard",
           "Orders",
           "Counter sale",
+          "Approvals",
           "Quotations",
           "Customers",
         ],
@@ -334,7 +342,12 @@ function render() {
         keys
           .filter((k) => pages[k])
           .map((k) =>
-            btn(k, "page:" + k, pages[k][0], k === page ? "selected" : ""),
+            btn(
+              k === "Approvals" ? approvalLabel(pendingCount()) : k,
+              "page:" + k,
+              pages[k][0],
+              k === page ? "selected" : "",
+            ),
           )
           .join(""),
     )
@@ -343,9 +356,13 @@ function render() {
  <nav>${entries}</nav>
  <div class="account"><span class="avatar">${limited ? "ST" : "AD"}</span><div><strong>${limited ? "Staff" : "Admin"}</strong><small>${esc(email)}</small></div>${btn("", "logout", "log-out", "plain")}</div></aside>
  <main><header>${btn("", "menu", "menu", "mobile plain")}<div class="crumb">${icon("panels-top-left")} Workspace ${icon("chevron-right", 14)} <b>${page}</b></div><div class="spacer"></div><button id="syncStatus" data-action="syncPanel" aria-live="polite"></button>${limited ? "" : btn("Search", "lookup", "search", "plain")}${limited ? "" : btn("", "alerts", "bell", "plain")}<span class="avatar">${limited ? "ST" : "AD"}</span></header>
- <article><div class="row title"><div><h1>${page}</h1><p>${page === "Dashboard" ? "Last " + period + " " + (period === 1 ? "day" : "days") + " · " + fmt(day(1 - period)) + (period === 1 ? "" : " – " + fmt(day())) : limited ? (page === "Orders" ? "Your orders · Staff access" : "Staff access · View only") : esc(data.name) + " · Main branch"}</p></div><div class="tools">${page === "Dashboard" ? btn("Counter sale", "newOrder:Sale", "shopping-cart") : ""}${page === "Counter sale" ? btn("Start sale", "newOrder:Sale", "plus", "primary") : page === "Quotations" ? btn("New quotation", "newOrder:Quotation", "plus", "primary") : (["Dashboard", "Orders", "Production"].includes(page) ? btn("Cutting and Modification Services", "cutting", "scissors") : "") + btn("New order", "newOrder", "plus", "primary")}</div></div>
- <div id="view" data-view="${page}" class="${["Payroll", "Inventory", "Ledger", "Team", "Services", "Backups", "Catalog"].includes(page) ? "operational" : ""}">${pages[page][1]()}</div></article></main>`;
+ <article><div class="row title"><div><h1>${page}</h1><p>${page === "Dashboard" ? "Last " + period + " " + (period === 1 ? "day" : "days") + " · " + fmt(day(1 - period)) + (period === 1 ? "" : " – " + fmt(day())) : limited ? (page === "Orders" ? "Your orders · Staff access" : "Staff access · View only") : esc(data.name) + " · Main branch"}</p></div><div class="tools">${page === "Dashboard" || (limited && page === "Orders") ? btn("Counter sale", "newOrder:Sale", "shopping-cart") : ""}${page === "Counter sale" ? btn("Start sale", "newOrder:Sale", "plus", "primary") : page === "Quotations" ? btn("New quotation", "newOrder:Quotation", "plus", "primary") : (["Dashboard", "Orders", "Production"].includes(page) ? btn("Cutting and Modification Services", "cutting", "scissors") : "") + btn("New order", "newOrder", "plus", "primary")}</div></div>
+ <div id="view" data-view="${page}" class="${["Payroll", "Inventory", "Ledger", "Team", "Services", "Backups", "Catalog", "Approvals"].includes(page) || (limited && page === "Orders") ? "operational" : ""}">${pages[page][1]()}</div></article></main>`;
   icons();
+  if (browseScroll) {
+    $(".groupRail").scrollTop = browseScroll[0];
+    $(".groupPanel:not([hidden])").scrollTop = browseScroll[1];
+  }
   updateStatus();
   if (page === "Backups") actions.backupList();
   $("nav .selected")?.scrollIntoView({ block: "nearest" });
@@ -884,6 +901,7 @@ function deletedCatalog() {
 actions.removeItem = (id) => {
   const item = find("stock", id);
   if (limited || !item || item.deletedOn) return;
+  const fromHistory = modal.open && !!$("dialog .moveTable");
   const refs = [...data.quotes, ...(data.approvals || [])].filter(
     (q) => q.status === "Pending" && q.lines.some((l) => l.item === item.id),
   ).length;
@@ -914,6 +932,7 @@ actions.removeItem = (id) => {
     null,
     "Delete item",
   );
+  if (fromHistory) returnTo = () => actions.stockCard(id);
   $("dialog form .primary").classList.add("confirmDelete");
   $('dialog form [data-action="close"]').focus();
 };
@@ -1591,6 +1610,209 @@ Object.assign(actions, {
         ),
     ),
 });
+let requestTab = "Pending";
+const requests = () => data.approvals || [];
+const pendingCount = () =>
+  requests().filter((r) => r.status === "Pending").length;
+function approvalLabel(count) {
+  return (
+    'Approvals<span class="requestCount" ' +
+    (count ? "" : "hidden") +
+    ">" +
+    count +
+    "</span>"
+  );
+}
+const requestName = (r) =>
+  r.newCustomer ? esc(r.newCustomer.name) : customer(r);
+const requestKind = (r) =>
+  r.kind === "Sale"
+    ? "Counter sale"
+    : r.serviceJob
+      ? "Service job"
+      : "Pickup order";
+const requestInfo = (r) =>
+  '<div class="requestInfo"><strong>' +
+  requestKind(r) +
+  " · " +
+  requestName(r) +
+  "</strong>" +
+  (r.newCustomer ? " · New customer" : "") +
+  (r.customerPhone ? " · " + esc(r.customerPhone) : "") +
+  "<p>" +
+  (limited ? "Submitted" : "Submitted by " + name("staff", r.createdBy)) +
+  " · " +
+  fmt(r.date) +
+  (r.kind === "Order" ? " · Pickup " + fmt(r.due) : "") +
+  "</p>" +
+  (r.notes ? "<p>" + esc(r.notes) + "</p>" : "") +
+  "</div>";
+function requestPanel() {
+  const pending = requestTab === "Pending";
+  const rows = requests().filter((r) => pending === (r.status === "Pending"));
+  return (
+    '<section class="card list approvalPanel">' +
+    head(
+      limited ? "My requests" : "Staff requests",
+      btn("Refresh", "retrySync", "refresh-cw"),
+    ) +
+    '<div class="tools">' +
+    btn(
+      "Pending (" + pendingCount() + ")",
+      "requests:Pending",
+      "",
+      pending ? "primary" : "",
+    ) +
+    btn("History", "requests:History", "", pending ? "" : "primary") +
+    "</div>" +
+    "<p>" +
+    (pending
+      ? "Only approved requests affect sales, profit or stock. Payments need separate confirmation."
+      : "Approved and rejected requests, including the final decision date.") +
+    "</p>" +
+    (rows.length
+      ? table(
+          [
+            "Request",
+            ...(limited ? [] : ["Staff"]),
+            "Customer",
+            "Items",
+            "Total",
+            pending ? "Submitted" : "Decision",
+            "",
+          ],
+          rows.map((r) => [
+            "<b>#" + r.id + "</b><small>" + requestKind(r) + "</small>",
+            ...(limited ? [] : [name("staff", r.createdBy)]),
+            requestName(r),
+            items(r),
+            money(total(r)),
+            pending
+              ? fmt(r.date)
+              : badge(r.status) + "<small>" + fmt(r.decidedOn) + "</small>",
+            btn(
+              pending && !limited ? "Review" : "View",
+              "requestDetail:" + r.id,
+              "chevron-right",
+              "link",
+            ),
+          ]),
+        )
+      : '<div class="noRequests">' +
+        icon("inbox", 19) +
+        (pending ? "No requests waiting for approval." : "No decisions yet.") +
+        "</div>") +
+    "</section>"
+  );
+}
+actions.requests = (tab) => {
+  requestTab = tab;
+  render();
+};
+actions.requestDetail = (id) => {
+  const r = find("approvals", id);
+  if (!r) return;
+  if (!limited && r.status === "Pending") {
+    cart = {
+      ...structuredClone(r),
+      approvalId: r.id,
+      customer: r.newCustomer ? -1 : r.customer,
+      amount: 0,
+      method: "Cash",
+    };
+    review();
+    return;
+  }
+  show(
+    "Request #" + r.id + " · " + r.status,
+    '<section class="requestDetail">' +
+      requestInfo(r) +
+      lineTable(r) +
+      head("Total " + money(total(r))) +
+      (r.status === "Pending"
+        ? "<p>Waiting for admin approval. No invoice, stock movement or payment has been posted.</p>"
+        : "<p>" +
+          r.status +
+          " · " +
+          fmt(r.decidedOn) +
+          (r.reason ? " · " + esc(r.reason) : "") +
+          "</p>" +
+          (r.orderId
+            ? btn(
+                "Open invoice #" + r.orderId,
+                "requestOrder:" + r.id,
+                "receipt",
+              )
+            : "")) +
+      "</section>",
+  );
+};
+actions.requestOrder = (id) => {
+  const r = find("approvals", id);
+  if (r?.orderId) actions.order(r.orderId, () => actions.requestDetail(id));
+};
+actions.rejectRequest = (id) => {
+  const r = find("approvals", id);
+  if (limited || r?.status !== "Pending") return;
+  show(
+    "Reject request #" + r.id + "?",
+    requestInfo(r) +
+      "<form>" +
+      optional("reason", "Reason visible to staff") +
+      '<button class="primary confirmDelete">Reject request</button></form>',
+  );
+  returnTo = () => actions.requestDetail(id);
+  $("dialog form").onsubmit = (e) => {
+    e.preventDefault();
+    post(
+      "ticket",
+      {
+        rev,
+        ticket: {
+          kind: "RejectStaff",
+          id: r.id,
+          reason: values(e.target).reason,
+        },
+      },
+      null,
+      "Request rejected",
+    );
+  };
+};
+pages.Approvals = ["clipboard-check", requestPanel];
+
+let checkingRequests = false;
+async function checkRequests() {
+  const ready = () =>
+    actor &&
+    data &&
+    !busy &&
+    !modal.open &&
+    !document.hidden &&
+    navigator.onLine &&
+    syncInfo().status === "Synced" &&
+    !syncInfo().pending;
+  if (checkingRequests || !ready()) return;
+  checkingRequests = true;
+  try {
+    const status = await remote("revision");
+    if (!ready() || status?.actor !== actor || status.rev === rev) return;
+    const count = $("nav .requestCount");
+    if (count) {
+      count.textContent = status.pending;
+      count.hidden = !status.pending;
+    }
+    // Refresh only the queue, never replace a form or pending local work.
+    if (page === "Approvals" || (limited && page === "Orders" && !search))
+      await actions.retrySync();
+  } catch {
+    // Normal offline and session handling remains with the sync monitor.
+  } finally {
+    checkingRequests = false;
+  }
+}
+setInterval(checkRequests, 15000);
+
 let cart;
 const optional = (k, t, v = "") =>
   field(k, t + " (optional)", v, "text", "optional");
@@ -1946,13 +2168,13 @@ function checkout() {
     quote = c.kind === "Quotation";
   show(
     labelFor(c),
-    `<p class="intro">${quote ? "Send an estimate. Approval creates the order." : quick ? "Hand over items now. For later pickup, use New order." : c.serviceJob ? "Start with a service. Add materials if needed, then schedule pickup." : "Choose products, sheets or services for later pickup."}</p>
+    `<p class="intro">${quote ? "Send an estimate. Approval creates the order." : limited ? "Submit for admin approval. Wait for approval before handing over items." : quick ? "Hand over items now. For later pickup, use New order." : c.serviceJob ? "Start with a service. Add materials if needed, then schedule pickup." : "Choose products, sheets or services for later pickup."}</p>
  <form id="cart"><div class="picker">${chooseCustomer()}
  ${c.quoteId ? "" : `<div class="row">${orderModes(c.mode)}${limited ? "" : btn("Add new", "quickItem", "plus", "link")}</div><div class="fields" id="itemFilters">${itemFilters()}</div><input type="search" id="productSearch" placeholder="Find a service or product" aria-label="Find a service or product"><div id="products">${productList()}</div>`}
  </div><div class="basket"><div class="row"><h2>${quick ? "Sale" : quote ? "Estimate" : "Job"} · ${c.lines.length} items</h2><b id="bill"></b></div>
  <div id="lines">${c.lines.map(lineEditor).join("") || '<p class="emptyCart">Choose an item to add it here. You can change quantity and details before saving.</p>'}</div>
  <div class="fields">${quick ? "" : date("due", quote ? "Valid until" : "Pickup date", c.due)}${limited ? "" : field("discount", "Discount", c.discount, "number", c.quoteId ? "readonly" : "")}${optional("notes", "Short note", c.notes)}</div>
- <button class="primary wide">${quote ? "Review quotation" : quick ? "Review & pay" : c.quoteId ? "Review approval" : "Review order"} ${icon("arrow-right")}</button></div></form>`,
+ <button class="primary wide">${quote ? "Review quotation" : quick ? (limited ? "Review sale" : "Review & pay") : c.quoteId ? "Review approval" : "Review order"} ${icon("arrow-right")}</button></div></form>`,
   );
   if (c.quoteId || c.revisionOf)
     returnTo = () => actions.quote(c.quoteId || c.revisionOf);
@@ -2067,16 +2289,17 @@ function review() {
   const c = cart,
     sale = c.kind === "Sale",
     quote = c.kind === "Quotation",
+    approval = c.approvalId,
     collect = !limited && !quote;
-  if (!c.customer && sale) c.amount = total(c);
+  if (collect && !c.customer && sale) c.amount = total(c);
   show(
-    labelFor(c),
-    `<p>${customer(c)} · ${sale ? "Immediate handover" : fmt(c.due)}</p>${lineTable(c)}
- ${head("Total " + money(total(c)), btn("Edit details", "backCart", "pencil", "link"))}
- <form id="cart" class="review">${collect ? `${field("amount", sale ? "Payment amount" : "Advance received", c.amount, "number", !c.customer ? "readonly" : "")}${options("method", "Method", methods, c.method)}<div class="row wide"><span>Balance <b id="remaining" aria-live="polite"></b></span>${c.customer ? btn("Pay in full", "full") : ""}</div>${sale ? `<details class="wide" id="cashChange"><summary>Calculate cash change</summary>${field("tendered", "Cash handed over", "", "number", "optional")}<b id="change" role="status"></b></details>` : ""}<label class="check wide" id="confirmLabel"><input type="checkbox" id="confirmed">I confirm this payment was received</label>${!c.customer ? '<p class="wide">For credit, edit details and select a saved customer.</p>' : ""}` : ""}
- <button class="primary">${quote ? "Save pending quotation" : sale ? "Complete sale" : c.quoteId ? "Approve & create order" : "Create order"}</button></form><span hidden id="bill"></span>`,
+    approval ? "Review request #" + approval : labelFor(c),
+    `${approval ? requestInfo(c) : "<p>" + customer(c) + " · " + (sale ? (limited ? "Counter sale" : "Immediate handover") : fmt(c.due)) + "</p>"}${lineTable(c)}${limited ? "<p>Admin approval is required before this is posted. The admin will confirm any payment.</p>" : ""}
+ ${head("Total " + money(total(c)), approval ? btn("Reject", "rejectRequest:" + approval, "x", "link deleteItem") : btn("Edit details", "backCart", "pencil", "link"))}
+ <form id="cart" class="review">${approval && !sale ? date("due", "Pickup date", c.due < day() ? day() : c.due) : ""}${collect ? `${field("amount", sale ? "Payment amount" : "Advance received", c.amount, "number", !c.customer ? "readonly" : "")}${options("method", "Method", methods, c.method)}<div class="row wide"><span>Balance <b id="remaining" aria-live="polite"></b></span>${c.customer ? btn("Pay in full", "full") : ""}</div>${sale ? `<details class="wide" id="cashChange"><summary>Calculate cash change</summary>${field("tendered", "Cash handed over", "", "number", "optional")}<b id="change" role="status"></b></details>` : ""}<label class="check wide" id="confirmLabel"><input type="checkbox" id="confirmed">I confirm this payment was received</label>${!c.customer ? (approval ? '<p class="wide">Walk-in sales require full payment. Reject this request if unpaid.</p>' : '<p class="wide">For credit, edit details and select a saved customer.</p>') : ""}` : ""}
+ <button class="primary">${limited ? "Submit for approval" : approval ? (sale ? "Approve sale" : "Approve order") : quote ? "Save pending quotation" : sale ? "Complete sale" : c.quoteId ? "Approve & create order" : "Create order"}</button></form><span hidden id="bill"></span>`,
   );
-  returnTo = checkout;
+  if (!approval) returnTo = checkout;
   const form = $("#cart");
   function update() {
     syncCart();
@@ -2138,23 +2361,39 @@ function review() {
       "ticket",
       {
         rev,
-        ticket: {
-          ...c,
-          newCustomer: c.customer === -1 ? c.newCustomer : undefined,
-        },
+        ticket: approval
+          ? {
+              kind: "ApproveStaff",
+              id: approval,
+              due: c.due,
+              amount: c.amount,
+              method: c.method,
+              confirmed: c.confirmed,
+            }
+          : {
+              ...c,
+              newCustomer: c.customer === -1 ? c.newCustomer : undefined,
+            },
       },
       () => {
-        if (quote) {
+        if (limited) {
+          actions.page("Orders");
+          actions.requestDetail(data.approvals[0].id);
+        } else if (quote) {
           quoteTab = "Pending";
           actions.page("Quotations");
           actions.quote(data.quotes[0].id);
         } else actions.order(data.orders[0].id);
       },
-      quote
-        ? "Quotation saved for approval"
-        : sale
-          ? "Sale completed"
-          : "Order created",
+      limited
+        ? "Submitted for admin approval"
+        : approval
+          ? "Request approved"
+          : quote
+            ? "Quotation saved for approval"
+            : sale
+              ? "Sale completed"
+              : "Order created",
     );
   };
 }
@@ -2591,7 +2830,7 @@ Object.assign(actions, {
     const current = access.find((a) => a.staffId === +id);
     show(
       "Order entry access",
-      `<p>Staff can take orders, view their own jobs and check stock and selling rates. Only admins can confirm payments, edit stock or see costs and payroll.</p><form>${field("email", "Staff email", current?.email, "email")}${field("password", "New password", "", "password", 'minlength="8" autocomplete="new-password"')}<button class="primary">${current ? "Update access" : "Enable staff login"}</button>${current ? btn("Revoke access", "revoke:" + id) : ""}</form>`,
+      `<p>Staff can submit orders and counter sales for approval, view their own jobs and check stock and selling rates. Only admins can confirm payments, edit stock or see costs and payroll.</p><form>${field("email", "Staff email", current?.email, "email")}${field("password", "New password", "", "password", 'minlength="8" autocomplete="new-password"')}<button class="primary">${current ? "Update access" : "Enable staff login"}</button>${current ? btn("Revoke access", "revoke:" + id) : ""}</form>`,
     );
     $("dialog form").onsubmit = (e) => {
       e.preventDefault();
@@ -2633,8 +2872,19 @@ Object.assign(pages, {
   Orders: [
     "clipboard-list",
     () =>
+      (limited
+        ? requestPanel()
+        : pendingCount()
+          ? '<div class="tools pendingShortcut">' +
+            btn(
+              pendingCount() + " staff requests to review",
+              "page:Approvals",
+              "clipboard-check",
+            ) +
+            "</div>"
+          : "") +
       list(
-        "Orders",
+        limited ? "Approved orders" : "Orders",
         "",
         ["Order", "Customer", "Items", "Due", "Balance", "Status"],
         data.orders
@@ -3726,9 +3976,10 @@ import { downloadJson, periodExport } from "./backup.js";
 const timestamp = (value) => new Date(value).toLocaleString("en-GB");
 function compareCounts(local, other, label) {
   const keys = limited
-    ? ["Orders", "Stock"]
+    ? ["Orders", "Approvals", "Stock"]
     : [
         "Orders",
+        "Approvals",
         "Quotes",
         "Customers",
         "Stock",
@@ -3742,8 +3993,8 @@ function compareCounts(local, other, label) {
     ["Records", "Current", label],
     keys.map((n) => [
       n,
-      local[n.toLowerCase()].length,
-      other[n.toLowerCase()].length,
+      local[n.toLowerCase()]?.length || 0,
+      other[n.toLowerCase()]?.length || 0,
     ]),
   );
 }
@@ -3829,9 +4080,10 @@ actions.retrySync = async () => {
 function conflictDetails(local, remoteData) {
   const rows = [];
   const names = limited
-    ? ["orders"]
+    ? ["orders", "approvals"]
     : [
         "orders",
+        "approvals",
         "quotes",
         "customers",
         "stock",
@@ -3843,8 +4095,8 @@ function conflictDetails(local, remoteData) {
         "advances",
       ];
   for (const group of names) {
-    const left = new Map(local[group].map((r) => [r.id, r]));
-    const right = new Map(remoteData[group].map((r) => [r.id, r]));
+    const left = new Map((local[group] || []).map((r) => [r.id, r]));
+    const right = new Map((remoteData[group] || []).map((r) => [r.id, r]));
     for (const id of new Set([...left.keys(), ...right.keys()])) {
       const l = left.get(id),
         r = right.get(id);
@@ -3914,7 +4166,12 @@ actions.compareSync = async () => {
         {
           format: "workshopFlow-comparison",
           rev: fresh.rev,
-          data: limited ? { orders: fresh.data.orders } : fresh.data,
+          data: limited
+            ? {
+                orders: fresh.data.orders,
+                approvals: fresh.data.approvals || [],
+              }
+            : fresh.data,
         },
         "comparison",
       );
@@ -4354,7 +4611,7 @@ function teamHeader() {
     icon("contact", 22) +
     "<div><b>Staff access · " +
     access.length +
-    " enabled</b><p>Staff can take orders, view their own jobs and check stock and rates. Use Enable login beside an employee.</p></div></div></section>"
+    " enabled</b><p>Staff can submit orders and counter sales for approval and check their own jobs, stock and rates. Use Enable login beside an employee.</p></div></div></section>"
   );
 }
 function employeeBasics(s) {
