@@ -280,8 +280,9 @@ try {
   assert.equal(await field("details").inputValue(), "Round the edge");
   await fill("qty", 5);
   await act("quickItem");
+  await act("orderEntry:sheet");
   await fill("name", "MDF sample");
-  await select("type", "Material");
+  assert.equal(await field("type").inputValue(), "Material");
   await select("category", "Workshop sample");
   await select("productType", "__create");
   await fill("newproductType", "Test stock");

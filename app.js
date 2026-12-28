@@ -772,11 +772,14 @@ const inventory = () =>
   catalogTree() +
   list(
     "Products & services",
-    btn("Categories & types", "catalogSetup", "tags") +
+    '<div class="catalogButtons">' +
+      btn("Categories & types", "catalogSetup", "tags") +
       btn("New sheet", "newSheet", "layers") +
       btn("New product", "newProduct", "package") +
-      btn("New service", "newService", "plus") +
-      btn("Add item", "item", "plus", "primary"),
+      btn("New hardware", "newHardware", "wrench") +
+      btn("New material", "newMaterial", "boxes") +
+      btn("New service", "newService", "clock", "primary") +
+      "</div>",
     ["Name / Category", "Type", "SKU", "Rate", "Cost", "Available", ""],
     data.stock
       .filter((s) =>
@@ -839,37 +842,197 @@ actions.archive = (id) => {
     s.archived ? "Restore" : "Archive",
   );
 };
-actions.catalogSetup = (kind = "category") => {
-  edit(
-    "Categories & types",
-    options("kind", "Add to", Object.entries(labelKinds), kind) +
-      '<div id="parentField">' +
-      options("parent", "Parent category", [
+actions.catalogSetup = (kind, context = null) => {
+  const fixed = !!kind;
+  const initial = kind || "category";
+  const fromOrder = context === "checkout";
+  if (limited) return;
+  const orderMode = fromOrder ? cart.mode : "";
+  const preferred = fromOrder
+    ? orderMode === "hardware"
+      ? "Hardware"
+      : cart.category
+    : "";
+  const parents = fromOrder
+    ? filterParents(orderMode)
+    : [
         ...new Set([
           ...labelsFor(data, "category"),
           ...labelsFor(data, "operation"),
         ]),
-      ]) +
+      ];
+  let saved;
+  edit(
+    fixed ? "New " + labelKinds[initial].toLowerCase() : "Categories & types",
+    (fixed
+      ? '<input type="hidden" name="kind" value="' + initial + '">'
+      : options("kind", "Add to", Object.entries(labelKinds), initial)) +
+      '<div id="parentField">' +
+      options(
+        "parent",
+        "Parent category",
+        [["", "Choose category"], ...parents],
+        preferred,
+      ) +
       "</div>" +
-      field("name", "Name") +
-      '<p class="wide" id="currentLabels"></p>',
-    (d, v) => addLabel(d, v.kind, v.name, v.parent),
-    null,
-    "Add to catalog",
+      field("name", fixed ? labelKinds[initial] + " name" : "Name") +
+      '<p class="wide" id="currentLabels"></p>' +
+      (fromOrder
+        ? '<p class="wide">Save this label, then use Add new to create a matching item.</p>'
+        : ""),
+    (d, v) => {
+      saved = { name: addLabel(d, v.kind, v.name, v.parent), parent: v.parent };
+    },
+    fromOrder
+      ? () => {
+          if (initial === "subcategory") {
+            cart.category = orderMode === "hardware" ? "" : saved.parent;
+            cart.subcategory = saved.name;
+            cart.productType = "";
+          } else if (initial === "productType") cart.productType = saved.name;
+          checkout();
+        }
+      : null,
+    "Save " + (fixed ? labelKinds[initial].toLowerCase() : "label"),
   );
+  if (fromOrder) returnTo = checkout;
   const f = $("dialog form").elements;
   function update() {
-    $("#parentField").hidden = f.kind.value !== "subcategory";
+    const child = f.kind.value === "subcategory";
+    $("#parentField").hidden = !child;
+    f.parent.required = child;
     $("#currentLabels").textContent =
-      labelsFor(data, f.kind.value, f.parent.value).join(" · ") ||
-      "No saved entries yet.";
+      child && !f.parent.value
+        ? "Choose the category this subcategory belongs to."
+        : labelsFor(data, f.kind.value, f.parent.value).join(" · ") ||
+          "No saved entries yet.";
   }
   f.kind.onchange = f.parent.onchange = update;
   update();
 };
-actions.newProduct = () => actions.item(null, null, "Product");
-actions.newSheet = () => actions.item(null, null, "Material", true);
-actions.newService = () => actions.item(null, null, "Service");
+const catalogEntries = {
+  product: {
+    type: "Product",
+    name: "product",
+    unit: "piece",
+    icon: "package",
+    hint: "Stock and selling price",
+  },
+  sheet: {
+    type: "Material",
+    name: "sheet",
+    unit: "sheet",
+    icon: "layers",
+    hint: "Full sheet and cut rates",
+  },
+  hardware: {
+    type: "Product",
+    name: "hardware",
+    unit: "piece",
+    category: "Hardware",
+    icon: "wrench",
+    hint: "Hardware sold by piece",
+  },
+  material: {
+    type: "Material",
+    name: "material",
+    unit: "",
+    icon: "boxes",
+    hint: "Other stock and units",
+  },
+  service: {
+    type: "Service",
+    name: "service",
+    unit: "hour",
+    icon: "timer",
+    hint: "Hourly rate and duration",
+  },
+};
+function addEntry(kind, fromOrder = false) {
+  if (limited) return;
+  const entry = catalogEntries[kind];
+  const defaults = { unit: entry.unit, category: entry.category || "" };
+  const c = fromOrder ? cart : null;
+  if (c) {
+    const service = entry.type === "Service";
+    const category = c.mode === "hardware" ? "Hardware" : c.category;
+    const compatible = service ? c.mode === "service" : c.mode !== "service";
+    if (compatible) {
+      if (
+        category &&
+        (!entry.category || entry.category === category) &&
+        (service ||
+          ((kind === "sheet"
+            ? category !== "Hardware"
+            : !sheetCategories.includes(category)) &&
+            (kind !== "material" || category !== "Hardware")))
+      )
+        defaults.category = category;
+      if (defaults.category === category && category && c.subcategory)
+        defaults.subcategory = c.subcategory;
+      if (!category && c.subcategory) {
+        const matches = filterParents(
+          service
+            ? "service"
+            : kind === "sheet"
+              ? "full"
+              : kind === "hardware"
+                ? "hardware"
+                : kind === "material"
+                  ? "other"
+                  : "goods",
+        ).filter((parent) =>
+          labelsFor(data, "subcategory", parent).includes(c.subcategory),
+        );
+        if (matches.length === 1) {
+          defaults.category = matches[0];
+          defaults.subcategory = c.subcategory;
+          if (sheetCategories.includes(defaults.category))
+            defaults.unit = "sheet";
+        }
+      }
+      if (!service && c.productType) defaults.productType = c.productType;
+    }
+  }
+  const after = c
+    ? () => {
+        const item = data.stock.at(-1);
+        checkout();
+        actions.add(item.id);
+      }
+    : null;
+  actions.item(null, after, entry.type, kind === "sheet", null, {
+    kind,
+    defaults,
+  });
+  if (c) returnTo = checkout;
+}
+actions.newProduct = () => addEntry("product");
+actions.newSheet = () => addEntry("sheet");
+actions.newHardware = () => addEntry("hardware");
+actions.newMaterial = () => addEntry("material");
+actions.newService = () => addEntry("service");
+function catalogChoices() {
+  return (
+    '<div class="entryChoices">' +
+    Object.entries(catalogEntries)
+      .map(([key, entry]) =>
+        btn(
+          "<span>" +
+            entry.name[0].toUpperCase() +
+            entry.name.slice(1) +
+            "<small>" +
+            entry.hint +
+            "</small></span>",
+          "orderEntry:" + key,
+          entry.icon,
+        ),
+      )
+      .join("") +
+    "</div>"
+  );
+}
+actions.orderEntry = (kind) => addEntry(kind, true);
 function classification(
   key,
   kind,
@@ -925,8 +1088,17 @@ function record(k, id, title, fields, validate, after) {
   );
 }
 Object.assign(actions, {
-  item: (id, after, initialType, asSheet = false, preset = null) => {
-    const s = find("stock", id) || preset || {},
+  item: (
+    id,
+    after,
+    initialType,
+    asSheet = false,
+    preset = null,
+    creation = null,
+  ) => {
+    const entry = catalogEntries[creation?.kind];
+    const creating = !!(entry || preset);
+    const s = find("stock", id) || preset || creation?.defaults || {},
       baseType = s.type || initialType || "Product";
     let code = +id || next(data.stock);
     while (
@@ -936,35 +1108,59 @@ Object.assign(actions, {
     )
       code++;
     const unitFor = (t) =>
-      t === "Service" ? "job" : t === "Material" ? "sheet" : "piece";
-    const selected = s.unit || unitFor(baseType);
-    const title = preset
-      ? "New service preset"
-      : id
-        ? "Edit item"
-        : initialType === "Service"
-          ? "New service"
-          : asSheet
-            ? "New sheet"
-            : initialType === "Product"
-              ? "New product"
-              : "Add item";
+      t === "Service" ? "hour" : t === "Material" ? "sheet" : "piece";
+    const selected =
+      creation?.kind === "material" ? "" : s.unit || unitFor(baseType);
+    const title = entry
+      ? "New " + entry.name
+      : preset
+        ? "New service preset"
+        : id
+          ? "Edit item"
+          : initialType === "Service"
+            ? "New service"
+            : asSheet
+              ? "New sheet"
+              : initialType === "Product"
+                ? "New product"
+                : "Add item";
     show(
       title,
       `<form id="catalogForm">
-    ${field("name", "Name", s.name)}${options("type", "Type", preset ? ["Service"] : ["Product", "Material", "Service"], baseType)}
+    ${field("name", entry ? entry.name[0].toUpperCase() + entry.name.slice(1) + " name" : "Name", s.name)}${creating ? '<input type="hidden" name="type" value="' + baseType + '">' : options("type", "Type", ["Product", "Material", "Service"], baseType)}
     ${field("sku", "SKU / variant code", s.sku || "WF" + code)}
-    ${options("unit", "Billing unit", [...new Set([...units, selected])], selected)}
+    ${options("unit", "Billing unit", creation?.kind === "hardware" ? ["piece"] : asSheet ? ["sheet"] : creation?.kind === "material" ? [["", "Choose a unit"], ...units.filter((u) => u !== "sheet")] : [...new Set([...units, selected])], selected)}
     <div class="wide fields" id="specific"></div>
     ${num("rate", "Selling rate", s.rate)}${num("cost", "Cost per unit", s.cost)}
-    <div class="wide">${optional("notes", "Short note", s.notes)}</div>
+    <output id="hourlyCharge" class="wide" hidden></output><div class="wide">${optional("notes", "Short note", s.notes)}</div>
     <label class="check wide" hidden id="duplicateWarning"><input type="checkbox" name="duplicate">This name exists. Keep a separate item with a different SKU.</label>
-    <button class="primary">Save ${preset ? "preset" : initialType === "Service" ? "service" : "item"}</button>${preset ? '<button name="morePresets" type="submit">Save & add another</button>' : ""}</form>`,
+    <button class="primary">Save ${preset ? "preset" : entry?.name || "item"}</button>${preset ? '<button name="morePresets" type="submit">Save & add another</button>' : ""}</form>`,
     );
     const form = $("#catalogForm"),
       f = form.elements;
     let lastType = baseType;
     const drafts = { [baseType]: { ...s } };
+    f.unit.required = true;
+    function previewHour() {
+      const output = $("#hourlyCharge");
+      const hourly = f.type.value === "Service" && f.unit.value === "hour";
+      output.hidden = !hourly;
+      if (!hourly) return;
+      const minutes = +f.defaultMinutes.value,
+        rate = +f.rate.value;
+      output.textContent =
+        minutes > 0 && Number.isInteger(minutes) && rate > 0
+          ? durationText(minutes) +
+            " at " +
+            money(rate) +
+            " / hour = " +
+            money(round(rate * (minutes / 60)))
+          : "Enter an hourly rate and duration in minutes. You can change the duration on each order.";
+    }
+    form.addEventListener("input", () => {
+      if (f.defaultMinutes) previewHour();
+    });
+
     function remember() {
       const obj = (drafts[lastType] ??= {});
       for (const el of $("#specific").querySelectorAll("[name]"))
@@ -977,10 +1173,16 @@ Object.assign(actions, {
         sheet = unit === "sheet";
       const x = drafts[kind] || {};
       f.rate.parentElement.firstChild.textContent = service
-        ? "Standard rate / " + unit
+        ? unit === "hour"
+          ? "Rate per hour (Rs)"
+          : "Standard rate / " + unit
         : sheet
           ? "Full sheet rate"
-          : "Selling rate / " + unit;
+          : unit
+            ? "Selling rate / " + unit
+            : "Selling rate";
+      f.cost.parentElement.firstChild.textContent =
+        service && unit === "hour" ? "Cost per hour (Rs)" : "Cost per unit";
       f.rate.min = service ? "0.01" : "0";
       const child = x.category
         ? classification(
@@ -989,7 +1191,9 @@ Object.assign(actions, {
             x.subcategory,
             x.category,
           )
-        : "";
+        : ' <small class="categoryGuide">Choose a ' +
+          (service ? "service type" : "category") +
+          " to add a subcategory.</small>";
       $("#specific").innerHTML = service
         ? classification("category", "operation", x.category) +
           child +
@@ -1008,7 +1212,9 @@ Object.assign(actions, {
           '<div class="wide">' +
           optional("serviceDetails", "Service details", x.serviceDetails) +
           "</div>"
-        : classification("category", "category", x.category) +
+        : (creation?.kind === "hardware"
+            ? options("category", "Category", ["Hardware"], "Hardware")
+            : classification("category", "category", x.category)) +
           child +
           classification(
             "productType",
@@ -1038,12 +1244,23 @@ Object.assign(actions, {
           optional("colour", "Colour", x.colour);
       for (const el of $("#specific").querySelectorAll("[name]"))
         if (x[el.name] != null) el.value = x[el.name];
+      if (creation?.kind === "material" || asSheet) {
+        for (const option of Array.from(f.category.options)) {
+          if (
+            option.value === "Hardware" ||
+            (!asSheet && sheetCategories.includes(option.value))
+          )
+            option.remove();
+        }
+      }
       toggle();
+      previewHour();
       lastType = kind;
     }
     function toggle() {
       for (const select of $("#specific").querySelectorAll("select")) {
         const input = f["new" + select.name];
+        if (!input) continue;
         input.disabled = input.parentElement.hidden =
           select.value !== "__create";
         input.required = !input.disabled;
@@ -1294,65 +1511,112 @@ const modeNames = [
   ["hardware", "Hardware (Pcs)"],
   ["other", "Other products & materials"],
 ];
+function filterParents(mode) {
+  if (mode === "hardware") return ["Hardware"];
+  if (mode === "service") return labelsFor(data, "operation");
+  return labelsFor(data, "category").filter((name) => {
+    if (mode === "cut" || mode === "full") return name !== "Hardware";
+    if (mode === "other")
+      return name !== "Hardware" && !sheetCategories.includes(name);
+    return true;
+  });
+}
 function itemFilters() {
   const m = cart.mode || "all";
   const sheets = m === "cut" || m === "full";
-  const goods = data.stock.filter((s) => !s.archived && s.type !== "Service");
-  const valid = goods.filter((s) =>
-    sheets
-      ? s.unit === "sheet"
-      : m === "other"
-        ? s.unit !== "sheet" && s.category !== "Hardware"
-        : m === "hardware"
-          ? s.category === "Hardware"
-          : true,
-  );
-  const categories =
-    m === "service"
-      ? labelsFor(data, "operation")
-      : m === "all"
-        ? labelsFor(data, "category")
-        : [
-            ...new Set([
-              ...(sheets ? sheetCategories : []),
-              ...valid.map((s) => s.category).filter(Boolean),
-            ]),
-          ];
-  const children = labelsFor(
-    data,
-    "subcategory",
-    cart.category || (m === "hardware" ? "Hardware" : ""),
-  );
+  const isService = m === "service";
+  const valid = catalogItems(data).filter((s) => inMode(s, m));
+  const categories = isService
+    ? labelsFor(data, "operation")
+    : m === "all" || m === "goods"
+      ? labelsFor(data, "category")
+      : [
+          ...new Set([
+            ...(sheets ? sheetCategories : []),
+            ...valid.map((s) => s.category).filter(Boolean),
+            ...(cart.category ? [cart.category] : []),
+          ]),
+        ];
+  const category = m === "hardware" ? "Hardware" : cart.category;
+  const parents = category
+    ? [category]
+    : m === "all"
+      ? [...categories, ...labelsFor(data, "operation")]
+      : categories;
+  const children = [
+    ...new Set(
+      parents.flatMap((parent) => labelsFor(data, "subcategory", parent)),
+    ),
+  ];
   const types = [
     ...new Set(
       valid
-        .filter((s) => !cart.category || s.category === cart.category)
-        .filter((s) => !cart.subcategory || s.subcategory === cart.subcategory)
+        .filter(
+          (s) =>
+            s.type !== "Service" &&
+            (!category || s.category === category) &&
+            (!cart.subcategory || s.subcategory === cart.subcategory),
+        )
         .map((s) => s.productType)
         .filter(Boolean),
     ),
   ];
+  if ((m === "all" || m === "goods") && !cart.category && !cart.subcategory) {
+    for (const label of data.catalogLabels || [])
+      if (
+        label.kind === "productType" &&
+        !types.includes(label.name) &&
+        !data.stock.some((s) => s.productType === label.name)
+      )
+        types.push(label.name);
+  }
+  if (cart.productType && !types.includes(cart.productType))
+    types.push(cart.productType);
+  const extra = (name, label, all, items, value) => {
+    const choices = [["", items.length ? all : "None assigned"], ...items];
+    if (!limited)
+      choices.push(["__create", "+ New " + label.toLowerCase() + "…"]);
+    return options(name, label, choices, value);
+  };
   return (
     options("itemMode", "Show", modeNames, m) +
     options(
       "itemCategory",
-      m === "service" ? "Service type" : "Category",
+      isService ? "Service type" : "Category",
       m === "hardware" ? ["Hardware"] : [["", "All categories"], ...categories],
-      cart.category,
+      category,
     ) +
-    options(
+    extra(
       "itemChild",
       "Subcategory",
-      [["", "All subcategories"], ...children],
+      "All subcategories",
+      children,
       cart.subcategory,
     ) +
-    options(
-      "itemProductType",
-      sheets ? "Sheet type" : "Product type",
-      [["", "All types"], ...(m === "service" ? [] : types)],
-      cart.productType,
-    )
+    (isService
+      ? ""
+      : extra(
+          "itemProductType",
+          sheets ? "Sheet type" : "Product type",
+          "All types",
+          types,
+          cart.productType,
+        ))
   );
+}
+function inMode(s, mode) {
+  const service = s.type === "Service",
+    sheet = !service && s.unit === "sheet",
+    hardware = !service && !sheet && s.category === "Hardware";
+  return {
+    all: true,
+    goods: !service,
+    service,
+    cut: sheet,
+    full: sheet,
+    hardware,
+    other: !service && !sheet && !hardware,
+  }[mode];
 }
 function updateFilters() {
   for (const select of document.querySelectorAll("#itemFilters select"))
@@ -1369,20 +1633,8 @@ function productList(query = "") {
           ? "Hardware"
           : "Other products & materials";
   const filtered = catalogItems(data).filter((s) => {
-    const service = s.type === "Service",
-      sheet = s.unit === "sheet" && !service,
-      hw = !service && !sheet && s.category === "Hardware";
-    const matches = {
-      all: true,
-      goods: !service,
-      service,
-      cut: sheet,
-      full: sheet,
-      hardware: hw,
-      other: !service && !sheet && !hw,
-    };
     return (
-      matches[m] &&
+      inMode(s, m) &&
       (!cart.subcategory || s.subcategory === cart.subcategory) &&
       (!cart.productType || s.productType === cart.productType) &&
       (!cart.category || (s.category || s.name) === cart.category) &&
@@ -1429,7 +1681,9 @@ function productList(query = "") {
       })
       .join("") ||
     "<p>No matching items. " +
-      (limited ? "Try another filter." : "Change filters or use New item.") +
+      (limited
+        ? "Try another filter."
+        : "Use Add new to assign these labels, or change filters.") +
       "</p>"
   );
 }
@@ -1529,7 +1783,7 @@ function checkout() {
     labelFor(c),
     `<p class="intro">${quote ? "Send an estimate. Approval creates the order." : quick ? "Hand over items now. For later pickup, use New order." : c.serviceJob ? "Start with a service. Add materials if needed, then schedule pickup." : "Choose products, sheets or services for later pickup."}</p>
  <form id="cart"><div class="picker">${chooseCustomer()}
- ${c.quoteId ? "" : `<div class="row">${orderModes(c.mode)}${limited ? "" : btn("New item", "quickItem", "plus", "link")}</div><div class="fields" id="itemFilters">${itemFilters()}</div><input type="search" id="productSearch" placeholder="Find a service or product" aria-label="Find a service or product"><div id="products">${productList()}</div>`}
+ ${c.quoteId ? "" : `<div class="row">${orderModes(c.mode)}${limited ? "" : btn("Add new", "quickItem", "plus", "link")}</div><div class="fields" id="itemFilters">${itemFilters()}</div><input type="search" id="productSearch" placeholder="Find a service or product" aria-label="Find a service or product"><div id="products">${productList()}</div>`}
  </div><div class="basket"><div class="row"><h2>${quick ? "Sale" : quote ? "Estimate" : "Job"} · ${c.lines.length} items</h2><b id="bill"></b></div>
  <div id="lines">${c.lines.map(lineEditor).join("") || '<p class="emptyCart">Choose an item to add it here. You can change quantity and details before saving.</p>'}</div>
  <div class="fields">${quick ? "" : date("due", quote ? "Valid until" : "Pickup date", c.due)}${limited ? "" : field("discount", "Discount", c.discount, "number", c.quoteId ? "readonly" : "")}${optional("notes", "Short note", c.notes)}</div>
@@ -1566,6 +1820,18 @@ function checkout() {
     };
   f.onchange = (e) => {
     if (e.target.closest("#itemFilters")) {
+      if (
+        !limited &&
+        ["itemChild", "itemProductType"].includes(e.target.name) &&
+        e.target.value === "__create"
+      ) {
+        syncCart();
+        actions.catalogSetup(
+          e.target.name === "itemChild" ? "subcategory" : "productType",
+          "checkout",
+        );
+        return;
+      }
       if (e.target.name === "itemMode") {
         c.mode = e.target.value;
         c.category = "";
@@ -1790,17 +2056,12 @@ Object.assign(actions, {
     checkout();
   },
   quickItem: () => {
-    actions.item(
-      null,
-      () => {
-        checkout();
-        actions.add(data.stock.at(-1).id);
-      },
-      cart.mode === "service"
-        ? "Service"
-        : ["full", "cut"].includes(cart.mode)
-          ? "Material"
-          : undefined,
+    if (limited) return;
+    syncCart();
+    show(
+      "Add to this order",
+      "<p>Choose what to create. Saving also adds it to the catalog.</p>" +
+        catalogChoices(),
     );
     returnTo = checkout;
   },
@@ -3784,7 +4045,7 @@ pages.Services = [
       '<div class="workIntro"><div><h2>Service presets</h2><p>' +
       (limited
         ? "Choose a saved rate to start a job."
-        : "Save a rate, duration and job instructions for each repeat service. Copy a preset for another variation.") +
+        : "New services start with an hourly rate. Set the default minutes here and adjust the duration on each order.") +
       '</p></div><div class="tools">' +
       (limited
         ? ""
@@ -4286,17 +4547,26 @@ actions.manage = () => {
           [
             ["New product", "newProduct", "package"],
             ["New sheet", "newSheet", "layers"],
-            ["Add item", "item", "plus"],
+            ["New hardware", "newHardware", "wrench"],
+            ["New material", "newMaterial", "boxes"],
             ["Restock", "receive", "package-plus"],
             ["Add supplier", "supplier", "truck"],
-            ["Categories & types", "catalogSetup", "tags"],
+          ],
+        ],
+        [
+          "Categories & types",
+          [
+            ["Category", "catalogSetup:category", "folder-plus"],
+            ["Subcategory", "catalogSetup:subcategory", "folder-tree"],
+            ["Product type", "catalogSetup:productType", "tags"],
+            ["Service type", "catalogSetup:operation", "wrench"],
           ],
         ],
         [
           "Sales & services",
           [
             ["Hourly preset", "preset", "timer"],
-            ["New service", "newService", "wrench"],
+            ["New service", "newService", "clock"],
             ["New customer", "person", "user-plus"],
             ["New quotation", "newOrder:Quotation", "file-text"],
           ],
