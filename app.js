@@ -2143,7 +2143,7 @@ Object.assign(actions, {
     const current = access.find((a) => a.staffId === +id);
     show(
       "Order entry access",
-      `<p>Staff can take orders and view their own jobs. Only admins can confirm payments, edit stock or see costs and payroll.</p><form>${field("email", "Staff email", current?.email, "email")}${field("password", "New password", "", "password", 'minlength="8" autocomplete="new-password"')}<button class="primary">${current ? "Update access" : "Enable staff login"}</button>${current ? btn("Revoke access", "revoke:" + id) : ""}</form>`,
+      `<p>Staff can take orders, view their own jobs and check stock and selling rates. Only admins can confirm payments, edit stock or see costs and payroll.</p><form>${field("email", "Staff email", current?.email, "email")}${field("password", "New password", "", "password", 'minlength="8" autocomplete="new-password"')}<button class="primary">${current ? "Update access" : "Enable staff login"}</button>${current ? btn("Revoke access", "revoke:" + id) : ""}</form>`,
     );
     $("dialog form").onsubmit = (e) => {
       e.preventDefault();
@@ -2441,23 +2441,42 @@ actions.receive = (initial) => {
 pages.Team = [
   "contact",
   () =>
+    teamHeader() +
     list(
       "Employees",
       btn("Add employee", "employee", "plus"),
-      ["Employee", "Role", "Monthly salary", "", "Login"],
+      ["Employee", "Role", "Monthly salary", "Recommendations", "", "Login"],
       data.staff
-        .filter((s) => match(s.name, s.role))
+        .filter((s) =>
+          match(
+            s.name,
+            s.role,
+            s.phone,
+            access.find((a) => a.staffId === s.id)?.email,
+          ),
+        )
         .map((s) => [
           btn(esc(s.name), "employeeLedger:" + s.id, "", "link"),
           esc(s.role),
           money(s.salary),
+          btn(
+            "Notes · " +
+              (s.recommendations || []).filter((r) => !r.resolved).length +
+              " open",
+            "staffNotes:" + s.id,
+            "notebook-pen",
+            "link",
+          ),
           btn("Edit", "employee:" + s.id),
           btn(
             access.some((a) => a.staffId === s.id)
               ? "Manage access"
               : "Enable login",
             "access:" + s.id,
-          ),
+          ) +
+            "<small>" +
+            esc(access.find((a) => a.staffId === s.id)?.email) +
+            "</small>",
         ]),
     ),
 ];
@@ -2469,7 +2488,18 @@ actions.employee = (id) =>
     (x) =>
       field("role", "Role", x.role) +
       optional("phone", "Phone", x.phone) +
-      num("salary", "Monthly salary", x.salary),
+      num("salary", "Monthly salary", x.salary) +
+      field("joined", "Joining date (optional)", x.joined, "date", "optional") +
+      '<p class="wide">Changes to the base salary apply to future payroll runs. Posted salaries keep their original amounts.</p>',
+    (d, v) => {
+      const prev = d.staff.find((s) => s.id === +id);
+      if (prev && prev.salary !== v.salary)
+        (prev.salaryHistory ??= []).unshift({
+          date: day(),
+          before: prev.salary,
+          after: v.salary,
+        });
+    },
   );
 import {
   salaryPayments,
@@ -2505,6 +2535,8 @@ const payRow = (p) => {
     p.month,
     employeeName(p),
     money(p.salary),
+    money(p.bonus),
+    money(p.deduction) + "<small>" + esc(p.deductionNote) + "</small>",
     money(p.advance),
     money(net(p)),
     money(salaryPaid(p)),
@@ -2538,6 +2570,7 @@ const advanceTable = (id) =>
 pages.Payroll = [
   "wallet",
   () =>
+    payrollStrip() +
     list(
       "Monthly payroll",
       btn("Record salary", "salary", "plus"),
@@ -2545,6 +2578,8 @@ pages.Payroll = [
         "Month",
         "Employee",
         "Base",
+        "Bonus",
+        "Deductions",
         "Advance deducted",
         "Net payable",
         "Paid",
@@ -2582,11 +2617,23 @@ actions.employeeLedger = (id) => {
     "Employee statement",
     `<div class="statement employeeRecord">${head(esc(employee.name), btn("Print / Save PDF", "print", "printer"))}
  <p>${esc(data.name)} · ${esc(employee.role)} · ${fmt(day())}</p>
- <div class="summary"><span>Advances issued<b>${money(issued)}</b></span><span>Applied to salary<b>${money(recovered)}</b></span><span>Unrecovered<b>${money(balance)}</b></span></div>
+ ${employeeBasics(employee)}<div class="summary"><span>Advances issued<b>${money(issued)}</b></span><span>Applied to salary<b>${money(recovered)}</b></span><span>Unrecovered<b>${money(balance)}</b></span></div>
  ${head("Salary history")}${table(
-   ["Month", "Advance", "Net", "Paid", "Due", "Status", ""],
+   [
+     "Month",
+     "Bonus",
+     "Deductions",
+     "Advance",
+     "Net",
+     "Paid",
+     "Due",
+     "Status",
+     "",
+   ],
    runs.map((p) => [
      p.month,
+     money(p.bonus),
+     money(p.deduction) + "<small>" + esc(p.deductionNote) + "</small>",
      money(p.advance),
      money(net(p)),
      money(salaryPaid(p)),
@@ -2647,6 +2694,7 @@ actions.salary = () => {
       field("month", "Payroll month", day().slice(0, 7), "month") +
       num("bonus", "Bonus / overtime") +
       num("deduction", "Other deductions") +
+      optional("deductionNote", "Deduction reason") +
       num("advance", "Advance to deduct") +
       '<div class="wide salaryPreview" role="status"></div><p class="wide">Only the entered advance is applied once. Posting a salary records the expense. Payment is separate.</p>',
     "run",
@@ -2723,7 +2771,7 @@ actions.payslip = (id, back) => {
   show(
     title,
     `<div class="statement">${head(employeeName(p))}<p>${esc(data.name)} · ${salaryStatus(p)}</p>
- ${table(
+ ${p.deductionNote ? "<p>Deduction reason · " + esc(p.deductionNote) + "</p>" : ""}${table(
    ["Component", "Amount"],
    rows.map(([k, n]) => [k, money(n)]),
  )}
@@ -3752,3 +3800,130 @@ pages.Services = [
     );
   },
 ];
+function staffNotes(id) {
+  const employee = find("staff", id),
+    rows = employee.recommendations || [];
+  show(
+    "Recommendations · " + employee.name,
+    '<div class="backupBox"><p>Private admin notes. Salary changes are made separately in employee details.</p>' +
+      head(
+        "Follow-up",
+        btn("Add recommendation", "recommend:" + id, "plus", "primary"),
+      ) +
+      (rows.length
+        ? table(
+            ["Date", "Recommendation", "Follow-up", ""],
+            rows.map((r) => [
+              fmt(r.date),
+              '<div class="memo">' + esc(r.note) + "</div>",
+              r.resolved
+                ? fmt(r.resolved) +
+                  '<small class="memo">' +
+                  esc(r.outcome) +
+                  "</small>"
+                : badge("Open"),
+              r.resolved
+                ? "Completed"
+                : btn("Complete", "recommend:" + id + ":" + r.id, "check"),
+            ]),
+          )
+        : "<p>No recommendations yet.</p>") +
+      "</div>",
+  );
+}
+actions.staffNotes = staffNotes;
+actions.recommend = (id, noteId) => {
+  const back = () => staffNotes(id);
+  const old = find("staff", id).recommendations?.find((r) => r.id === +noteId);
+  edit(
+    old ? "Complete recommendation" : "New recommendation",
+    '<p class="wide">' +
+      name("staff", id) +
+      "</p>" +
+      (old ? '<p class="wide memo">' + esc(old.note) + "</p>" : "") +
+      '<label class="wide">' +
+      (old ? "Outcome" : "Recommendation") +
+      '<textarea name="memo" required rows="4" maxlength="600"></textarea></label>',
+    (d, v) => {
+      check(v.memo, "Enter a note before saving.");
+      const employee = d.staff.find((s) => s.id === +id);
+      const rows = (employee.recommendations ??= []);
+      if (old) {
+        const target = rows.find((r) => r.id === old.id);
+        check(
+          target && !target.resolved,
+          "This note has already been completed.",
+        );
+        Object.assign(target, { outcome: v.memo, resolved: day() });
+      } else rows.unshift({ id: next(rows), date: day(), note: v.memo });
+      employee.updatedOn = day();
+    },
+    back,
+    old ? "Save outcome" : "Save recommendation",
+  );
+  returnTo = back;
+};
+function teamHeader() {
+  return (
+    '<section class="card teamHeader"><div>' +
+    icon("shield-check", 22) +
+    "<div><b>Admin</b><p>" +
+    esc(email) +
+    " · Full workshop access</p></div></div><div>" +
+    icon("contact", 22) +
+    "<div><b>Staff access · " +
+    access.length +
+    " enabled</b><p>Staff can take orders, view their own jobs and check stock and rates. Use Enable login beside an employee.</p></div></div></section>"
+  );
+}
+function employeeBasics(s) {
+  return (
+    "<p>" +
+    esc(s.phone || "No phone") +
+    (s.joined ? " · Joined " + fmt(s.joined) : "") +
+    " · Monthly salary " +
+    money(s.salary) +
+    "</p>" +
+    (s.salaryHistory?.length
+      ? "<details><summary>Base salary changes</summary>" +
+        table(
+          ["Changed", "Before", "After"],
+          s.salaryHistory.map((h) => [
+            fmt(h.date),
+            money(h.before),
+            money(h.after),
+          ]),
+        ) +
+        "</details>"
+      : "")
+  );
+}
+function totalsStrip(items) {
+  return (
+    '<div class="totalsStrip">' +
+    items
+      .map(
+        ([name, value]) =>
+          "<div><small>" +
+          esc(name) +
+          "</small><b>" +
+          esc(value) +
+          "</b></div>",
+      )
+      .join("") +
+    "</div>"
+  );
+}
+function payrollStrip() {
+  const month = day().slice(0, 7),
+    current = data.payroll.filter((p) => p.month === month);
+  return totalsStrip([
+    ["Net payable · " + month, money(sum(current, net))],
+    ["Deductions · " + month, money(sum(current, (p) => p.deduction))],
+    ["Unpaid salaries · all months", money(sum(data.payroll, salaryDue))],
+    [
+      "Unrecovered advances",
+      money(sum(data.staff, (s) => advancesFor(data, s.id).balance)),
+    ],
+  ]);
+}

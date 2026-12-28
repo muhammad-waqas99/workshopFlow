@@ -158,6 +158,55 @@ try {
   console.log(
     "Six reusable presets, hourly duration and rate, product separation, mixed order and frozen invoice passed.",
   );
+  await click("page:Team");
+  await click("employee:2");
+  await fill("salary", 41000);
+  await fill("joined", "2024-02-01");
+  await done();
+  await click("staffNotes:2");
+  await act("recommend:2");
+  await fill("memo", "Training follow-up");
+  await submit();
+  await act("recommend:2:1");
+  await fill("memo", "Training completed");
+  await submit();
+  await p.waitForSelector('dialog[open] [data-action="recommend:2"]');
+  assert.match(await text(), /Training completed/);
+  await close();
+  const member = (await state()).staff[1];
+  assert.equal(member.salaryHistory[0].before, 40000);
+  assert.equal(member.salary, 41000);
+  await click("page:Payroll");
+  await click("advance");
+  await select("staff", 2);
+  await fill("amount", 2000);
+  await field("confirmed").check();
+  await done();
+  await click("salary");
+  await select("staff", 2);
+  await fill("bonus", 1000);
+  await fill("advance", 1500);
+  await fill("deduction", 300);
+  await fill("deductionNote", "Test deduction");
+  assert.match(await p.innerText(".salaryPreview"), /40,200/);
+  await done();
+  await click("salaryPaid:1");
+  await fill("amount", 10000);
+  await field("confirmed").check();
+  await done();
+  await click("salaryPaid:1");
+  assert.equal(await field("amount").inputValue(), "30200");
+  await field("confirmed").check();
+  await done();
+  await click("payslip:1");
+  assert.match(await text(), /Test deduction/);
+  assert.doesNotMatch(await text(), /Training/);
+  await close();
+  await capture("opsPayroll");
+  assert.equal((await state()).payroll[0].payments.length, 2);
+  console.log(
+    "Salary history, private recommendation follow-up, deductions, advance recovery, two payments and payslip passed.",
+  );
   assert.deepEqual(outbound, []);
   assert.deepEqual(errors, []);
 } catch (e) {

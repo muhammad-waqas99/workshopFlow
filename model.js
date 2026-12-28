@@ -640,6 +640,9 @@ export function postPayroll(d, v, workDay = day()) {
       salary: employee.salary,
       bonus: v.bonus,
       deduction: v.deduction,
+      ...(v.deduction && text(v.deductionNote)
+        ? { deductionNote: text(v.deductionNote) }
+        : {}),
       advance: v.advance,
       payments: [],
     };
