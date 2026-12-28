@@ -791,6 +791,24 @@ export function addLabel(d, kind, raw, parent = "") {
   });
   return name;
 }
+export function setItemDeleted(d, id, deleted, date = day()) {
+  const item = d.stock.find((s) => s.id === id);
+  assertInput(
+    item && !!item.deletedOn !== deleted && /^\d{4}-\d{2}-\d{2}$/.test(date),
+    "Choose a valid catalog item.",
+  );
+  if (deleted) {
+    item.wasArchived = !!item.archived;
+    item.archived = true;
+    item.deletedOn = date;
+  } else {
+    item.archived = item.wasArchived;
+    delete item.wasArchived;
+    delete item.deletedOn;
+  }
+  item.updatedOn = date;
+}
+
 export function validateCatalog(old, d) {
   const previous = old.catalogLabels || [],
     labels = d.catalogLabels || [];
@@ -813,6 +831,24 @@ export function validateCatalog(old, d) {
     const prev = prior.get(s.id);
     prior.delete(s.id);
     if (JSON.stringify(prev) === JSON.stringify(s)) continue;
+    if (s.deletedOn || prev?.deletedOn) {
+      assertInput(
+        prev && !!s.deletedOn !== !!prev.deletedOn,
+        "Restore the item before editing it.",
+      );
+      const expected = { stock: [structuredClone(prev)] };
+      setItemDeleted(expected, s.id, !!s.deletedOn, s.updatedOn);
+      assertInput(
+        JSON.stringify(expected.stock[0]) === JSON.stringify(s),
+        "Delete or restore one item without changing its history.",
+      );
+      continue;
+    }
+    assertInput(
+      !Object.hasOwn(s, "wasArchived") && !Object.hasOwn(s, "deletedOn"),
+      "Invalid deleted item.",
+    );
+
     assertInput(
       Number.isSafeInteger(s.id) &&
         s.id > 0 &&

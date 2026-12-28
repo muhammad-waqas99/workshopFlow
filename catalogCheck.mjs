@@ -150,6 +150,76 @@ try {
   assert.equal(sale.lines[1].productType, "Sample type");
   assert.equal(sale.payments[0].amount, 2000);
   await close();
+  await click("page:Catalog");
+  await p.click(".catalogTree > summary");
+  await capture("browseCatalog");
+  const productId = sale.lines[1].item,
+    serviceId = sale.lines[0].item;
+  const group = p
+    .locator(".groupRail button")
+    .filter({ hasText: "Test parts" });
+  await group.click();
+  assert.match(await p.innerText(".groupPanel:visible"), /Sample group/);
+  await click("treeEdit:" + productId);
+  await fill("name", "Updated product");
+  await done();
+  await click("treeDelete:" + productId);
+  await close();
+  assert.equal(
+    (await state()).stock.find((s) => s.id === productId).name,
+    "Updated product",
+  );
+  await click("treeDelete:" + productId);
+  await done();
+  const deleted = await state();
+  assert.ok(deleted.stock.find((s) => s.id === productId).deletedOn);
+  assert.deepEqual(deleted.orders[0], sale);
+  assert.equal(
+    await p.locator('[data-action="item:' + productId + '"]').count(),
+    0,
+  );
+  await click("newOrder");
+  await p.fill("#productSearch", "Updated product");
+  assert.equal(
+    await p.locator('[data-action="add:' + productId + '"]').count(),
+    0,
+  );
+  await close();
+  await p.click(".deletedCatalog summary");
+  await click("restoreItem:" + productId);
+  await done();
+  await p.waitForSelector('[data-action="item:' + productId + '"]');
+  for (const width of [768, 390, 320]) {
+    await p.setViewportSize({ width, height: 740 });
+    await p.locator(".catalogTree summary").scrollIntoViewIfNeeded();
+    await p.selectOption("select[name=mobileGroup]", { index: 0 });
+    if (width === 390) await capture("mobileBrowse");
+    assert.ok(
+      await p
+        .locator(".catalogExplorer")
+        .evaluate((el) =>
+          [el, ...el.querySelectorAll(".browseItem")].every(
+            (r) => r.scrollWidth <= r.clientWidth + 1,
+          ),
+        ),
+    );
+  }
+  await p.setViewportSize({ width: 1366, height: 900 });
+  await click("page:Services");
+  await click("removeItem:" + serviceId);
+  await done();
+  assert.equal(
+    await p.locator('[data-action="usePreset:' + serviceId + '"]').count(),
+    0,
+  );
+  await click("page:Catalog");
+  await p.click(".deletedCatalog summary");
+  await click("restoreItem:" + serviceId);
+  await done();
+  const restored = await state();
+  assert.equal(restored.stock.find((s) => s.id === productId).qty, 3);
+  assert.equal(restored.stock.find((s) => s.id === serviceId).archived, false);
+  assert.deepEqual(restored.orders[0], sale);
   await p.setViewportSize({ width: 360, height: 740 });
   await click("newOrder");
   await act("quickItem");
@@ -165,7 +235,7 @@ try {
   assert.deepEqual(errors, []);
   assert.deepEqual(outbound, []);
   console.log(
-    "Separate inventory and service forms, new labels, filtered cart, hourly checkout and mobile return passed.",
+    "Separate inventory and service forms, new labels, filtered cart, hourly checkout, responsive category browsing, edit, delete, restore, invoice retention and mobile return passed.",
   );
 } catch (e) {
   const p = browser?.contexts()[0]?.pages()[0];

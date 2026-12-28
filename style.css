@@ -1743,34 +1743,216 @@ dialog:has(#reviewShare) #error {
   }
 }
 
-.catalogTree {
+.catalogTree,
+.deletedCatalog {
   margin-bottom: 14px;
-  padding: 16px 20px;
+  padding: 0;
+  overflow: hidden;
 }
-.catalogTree summary {
-  font-weight: 600;
-  cursor: pointer;
-  line-height: 1.6;
-}
-.catalogTree details {
-  padding: 10px 0;
-  border-top: 1px solid var(--line);
-  margin-top: 8px;
-}
-.catalogTree details summary small {
-  margin-left: 8px;
-}
-.catalogTree details div {
-  padding: 8px 0 8px 20px;
+.catalogTree summary,
+.deletedCatalog summary {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
+  padding: 17px 20px;
   gap: 10px;
+  font-weight: 650;
+  cursor: pointer;
+  list-style: none;
 }
-.catalogTree button {
-  white-space: normal;
-  text-align: left;
+.catalogTree summary::-webkit-details-marker,
+.deletedCatalog summary::-webkit-details-marker {
+  display: none;
+}
+.catalogTree summary svg:first-child {
+  color: var(--green);
+}
+.catalogTree summary span,
+.deletedCatalog summary span {
+  flex: 1;
+}
+.catalogTree[open] summary svg:last-child,
+.deletedCatalog[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.catalogExplorer {
+  display: grid;
+  grid-template-columns: minmax(190px, 25%) minmax(0, 1fr);
+  border-top: 1px solid var(--line);
+  height: clamp(300px, 49vh, 490px);
+}
+.catalogExplorer > label,
+.groupPanel[hidden] {
+  display: none;
+}
+.groupRail,
+.groupPanel {
+  overflow: auto;
   overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  scrollbar-color: #c4cddd transparent;
+}
+.groupRail {
+  background: #f8f9fc;
+  border-right: 1px solid var(--line);
+  padding: 10px;
+}
+.groupRail button {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  width: 100%;
+  text-align: left;
+  padding: 10px;
+  gap: 9px;
+  line-height: 1.4;
+  white-space: normal;
+  border: 0;
+  background: none;
+  color: #485571;
+  font-weight: 550;
+}
+.groupRail button:hover {
+  background: #f0f3f9;
+}
+.groupRail button b {
+  border-radius: 6px;
+  background: #e8edf4;
+  padding: 2px 7px;
+  font-size: 11px;
+}
+.groupRail button[aria-pressed="true"] {
+  background: #e4ebff;
+  color: #1b47ce;
+  font-weight: 650;
+}
+.groupRail button[aria-pressed="true"] b {
+  background: #fff;
+}
+.groupPanel {
+  padding: 0 20px 12px;
+}
+.groupTitle {
+  position: sticky;
+  top: 0;
+  background: white;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 17px 0;
+  border-bottom: 1px solid var(--line);
+}
+.groupTitle h3,
+.deleteNotice h3 {
+  margin: 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.groupTitle span {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.groupPanel h4 {
+  margin: 14px 0 0;
+  padding: 8px 10px;
+  background: #f2f5fb;
+  color: #475774;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.browseItem {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(90px, 20%) auto;
+  gap: 14px;
+  padding: 13px 0;
+  line-height: 1.45;
+}
+.browseItem + .browseItem {
+  border-top: 1px solid #edf0f5;
+}
+.browseItem small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.groupRate {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.groupRate small {
+  font-weight: 400;
+}
+#view .itemActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+#view .itemActions .link,
+#view .link.deleteItem {
+  white-space: nowrap;
+  gap: 5px;
+  padding: 6px 2px;
+  margin: 0;
+}
+#view .link.deleteItem,
+.deleteItem {
+  color: #b12e3d;
+}
+#view .link.deleteItem:hover,
+.deleteItem:hover {
+  background: #fff1f2;
+}
+dialog form .primary.confirmDelete {
+  background: #bd293d;
+  border-color: #bd293d;
+  color: white;
+}
+@media (max-width: 1050px) {
+  .catalogExplorer {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    height: clamp(330px, 57vh, 510px);
+  }
+  .groupRail {
+    display: none;
+  }
+  .catalogExplorer > label {
+    display: grid;
+    gap: 5px;
+    background: #f8f9fc;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .catalogExplorer select {
+    width: 100%;
+    min-width: 0;
+  }
+  .groupPanel {
+    padding-inline: 16px;
+  }
+}
+@media (max-width: 620px) {
+  .catalogTree summary,
+  .deletedCatalog summary {
+    padding: 15px;
+  }
+  .browseItem {
+    grid-template-columns: minmax(0, 1fr) minmax(72px, 32%);
+    gap: 4px 12px;
+    padding: 12px 0 6px;
+  }
+  .browseItem .itemActions {
+    grid-column: 1/-1;
+  }
+  #view .browseItem .link {
+    min-height: 36px;
+  }
+  .groupRate {
+    text-align: right;
+  }
 }
 #parentField[hidden] {
   display: none;

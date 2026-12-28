@@ -1,4 +1,4 @@
-import { catalogItems } from "./model.js";
+import { catalogItems, setItemDeleted } from "./model.js";
 import { day, total, net, available, statuses } from "./model.js";
 const $ = (s) => document.querySelector(s),
   root = $("#root"),
@@ -711,65 +711,231 @@ document.addEventListener("input", (e) => {
   }
 });
 import { labelsFor, labelKinds, addLabel, sheetCategories } from "./model.js";
+const catalogActions = (s, tree = false) =>
+  '<div class="tools itemActions">' +
+  btn("Edit", (tree ? "treeEdit:" : "item:") + s.id, "pencil", "link") +
+  (tree
+    ? ""
+    : btn(s.archived ? "Restore" : "Archive", "archive:" + s.id, "", "link")) +
+  deleteButton(s, tree) +
+  "</div>";
+const deleteButton = (s, tree = false) =>
+  btn(
+    "Delete",
+    (tree ? "treeDelete:" : "removeItem:") + s.id,
+    "trash-2",
+    "link deleteItem",
+  );
+actions.treeEdit = (id) => actions.item(id);
 function catalogTree() {
   const groups = new Map();
-  for (const key of [
-    ...labelsFor(data, "category"),
-    ...labelsFor(data, "operation"),
-  ])
+  const operations = labelsFor(data, "operation");
+  for (const key of [...labelsFor(data, "category"), ...operations])
     groups.set(key, []);
   for (const item of data.stock) {
+    if (item.deletedOn) continue;
     const key = item.category || "Uncategorized";
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);
   }
-  return (
-    '<details class="card catalogTree"><summary>Browse by category</summary>' +
-    Array.from(groups, ([group, items]) => {
-      const children = labelsFor(data, "subcategory", group);
-      const sections = [
-        ...children,
-        ...(items.some((s) => !s.subcategory) ? [""] : []),
-      ];
-      return (
-        "<details><summary>" +
+  const names = Array.from(groups.keys()).sort(
+    (a, b) => Number(!groups.get(a).length) - Number(!groups.get(b).length),
+  );
+  const old = $(".catalogTree");
+  const selected = Math.max(
+    0,
+    names.indexOf(old?.querySelector("[aria-pressed=true] span")?.textContent),
+  );
+  const buttons = names
+    .map(
+      (group, i) =>
+        '<button type="button" aria-pressed="' +
+        (selected === i) +
+        '" aria-controls="group' +
+        i +
+        '" data-action="browseGroup:' +
+        i +
+        '">' +
+        icon(operations.includes(group) ? "wrench" : "folder", 16) +
+        "<span>" +
         esc(group) +
-        " <small>" +
-        items.length +
-        " items</small></summary>" +
-        sections
+        "</span><b>" +
+        groups.get(group).length +
+        "</b></button>",
+    )
+    .join("");
+  const panels = names
+    .map((group, i) => {
+      const items = groups.get(group);
+      const children = labelsFor(data, "subcategory", group);
+      if (items.some((s) => !s.subcategory)) children.push("");
+      const count = items.length + (items.length === 1 ? " item" : " items");
+      return (
+        '<section class="groupPanel" id="group' +
+        i +
+        '" ' +
+        (i === selected ? "" : "hidden") +
+        ">" +
+        '<div class="groupTitle"><h3>' +
+        esc(group) +
+        "</h3><span>" +
+        count +
+        "</span></div>" +
+        (children
           .map((child) => {
-            const subset = items.filter((s) => (s.subcategory || "") === child);
+            const rows = items.filter((s) => (s.subcategory || "") === child);
             return (
-              "<div><b>" +
-              esc(child || "Direct items") +
-              "</b>" +
-              (subset
-                .map((s) =>
-                  btn(
+              (child || children.length > 1
+                ? "<h4>" +
+                  esc(child || "Other items") +
+                  " · " +
+                  rows.length +
+                  "</h4>"
+                : "") +
+              (rows
+                .map(
+                  (s) =>
+                    '<div class="browseItem"><div><strong>' +
                     esc(s.name) +
-                      " · " +
-                      esc(s.unit) +
-                      (s.archived ? " · Archived" : ""),
-                    "item:" + s.id,
-                    "",
-                    "link",
-                  ),
+                    "</strong><small>" +
+                    [s.type, s.productType, s.sku, s.archived ? "Archived" : ""]
+                      .filter(Boolean)
+                      .map(esc)
+                      .join(" · ") +
+                    "</small></div>" +
+                    '<div class="groupRate">' +
+                    money(s.rate) +
+                    "<small>per " +
+                    esc(s.unit) +
+                    "</small></div>" +
+                    catalogActions(s, true) +
+                    "</div>",
                 )
-                .join("") || "<small>No items yet</small>") +
-              "</div>"
+                .join("") || "<p>No items in this subcategory.</p>")
             );
           })
-          .join("") +
-        (!sections.length ? "<small>No items yet</small>" : "") +
-        "</details>"
+          .join("") ||
+          "<p>No items yet. Choose this category when adding an item below.</p>") +
+        "</section>"
       );
-    }).join("") +
+    })
+    .join("");
+  return (
+    '<details class="card catalogTree" ' +
+    (old?.open ? "open" : "") +
+    "><summary>" +
+    icon("folders", 19) +
+    "<span>Browse by category</span>" +
+    icon("chevron-down", 17) +
+    "</summary>" +
+    '<div class="catalogExplorer"><div class="groupRail" role="group" aria-label="Categories">' +
+    buttons +
+    "</div>" +
+    options(
+      "mobileGroup",
+      "Category",
+      names.map((n, i) => [i, n + " (" + groups.get(n).length + ")"]),
+      selected,
+    ) +
+    panels +
+    "</div></details>"
+  );
+}
+actions.browseGroup = (i) => {
+  const root = $(".catalogTree");
+  root
+    .querySelectorAll(".groupRail button")
+    .forEach((b, j) => b.setAttribute("aria-pressed", j === +i));
+  root.querySelector("[name=mobileGroup]").value = i;
+  root.querySelectorAll(".groupPanel").forEach((panel, j) => {
+    panel.hidden = j !== +i;
+    if (!panel.hidden) panel.scrollTop = 0;
+  });
+};
+document.addEventListener("change", (e) => {
+  if (e.target.name === "mobileGroup") actions.browseGroup(e.target.value);
+});
+
+function deletedCatalog() {
+  const removed = data.stock.filter((s) => s.deletedOn);
+  if (!removed.length) return "";
+  return (
+    '<details class="card deletedCatalog" ' +
+    ($(".deletedCatalog")?.open ? "open" : "") +
+    "><summary>" +
+    icon("trash-2", 17) +
+    "<span>Deleted items (" +
+    removed.length +
+    ")</span>" +
+    icon("chevron-down", 17) +
+    "</summary>" +
+    table(
+      ["Item", "Type", "Deleted", ""],
+      removed.map((s) => [
+        esc(s.name) + "<small>" + esc(s.sku) + "</small>",
+        esc(s.type),
+        fmt(s.deletedOn),
+        btn("Restore", "restoreItem:" + s.id, "undo-2"),
+      ]),
+    ) +
     "</details>"
   );
 }
+actions.removeItem = (id) => {
+  const item = find("stock", id);
+  if (limited || !item || item.deletedOn) return;
+  const refs = [...data.quotes, ...(data.approvals || [])].filter(
+    (q) => q.status === "Pending" && q.lines.some((l) => l.item === item.id),
+  ).length;
+  edit(
+    "Delete item?",
+    '<div class="wide deleteNotice"><h3>' +
+      esc(item.name) +
+      "</h3><p>" +
+      [
+        item.sku,
+        item.type,
+        item.type !== "Service"
+          ? available(data, item) + " " + item.unit + " on hand"
+          : "",
+      ]
+        .filter(Boolean)
+        .map(esc)
+        .join(" · ") +
+      "</p><p>This hides the item from checkout and active lists. Past bills and stock history stay intact. Restore it from Catalog → Deleted items.</p>" +
+      (refs
+        ? "<p><b>" +
+          refs +
+          " pending record(s) need this item restored before approval.</b></p>"
+        : "") +
+      "</div>" +
+      btn("Cancel", "close"),
+    (d) => setItemDeleted(d, +id, true),
+    null,
+    "Delete item",
+  );
+  $("dialog form .primary").classList.add("confirmDelete");
+  $('dialog form [data-action="close"]').focus();
+};
+actions.treeDelete = actions.removeItem;
+actions.restoreItem = (id) => {
+  const s = find("stock", id);
+  if (limited || !s?.deletedOn) return;
+  edit(
+    "Restore item",
+    '<p class="wide">Restore ' +
+      esc(s.name) +
+      (s.wasArchived ? " to archived items?" : " to the active catalog?") +
+      "</p>" +
+      btn("Cancel", "close"),
+    (d) => setItemDeleted(d, +id, false),
+    null,
+    "Restore",
+  );
+};
 const inventory = () =>
   catalogTree() +
+  deletedCatalog() +
   list(
     "Products & services",
     '<div class="catalogButtons">' +
@@ -782,6 +948,7 @@ const inventory = () =>
       "</div>",
     ["Name / Category", "Type", "SKU", "Rate", "Cost", "Available", ""],
     data.stock
+      .filter((s) => !s.deletedOn)
       .filter((s) =>
         match(
           s.name,
@@ -813,17 +980,12 @@ const inventory = () =>
         money(s.rate) + " / " + esc(s.unit),
         money(s.cost),
         s.type === "Service" ? "—" : available(data, s) + " " + esc(s.unit),
-        btn("Edit", "item:" + s.id, "", "link") +
-          btn(
-            s.archived ? "Restore" : "Archive",
-            "archive:" + s.id,
-            "",
-            "link",
-          ),
+        catalogActions(s),
       ]),
   );
 actions.archive = (id) => {
   const s = find("stock", id);
+  if (limited || !s || s.deletedOn) return;
   edit(
     s.archived ? "Restore item" : "Archive item",
     '<p class="wide">' +
@@ -1096,6 +1258,7 @@ Object.assign(actions, {
     preset = null,
     creation = null,
   ) => {
+    if (limited || (id && find("stock", id)?.deletedOn)) return;
     const entry = catalogEntries[creation?.kind];
     const creating = !!(entry || preset);
     const s = find("stock", id) || preset || creation?.defaults || {},
@@ -1396,7 +1559,9 @@ Object.assign(actions, {
       $("#results").innerHTML =
         [
           ...data.customers.map((c) => [c.name, "account:" + c.id]),
-          ...data.stock.map((x) => [x.name, "item:" + x.id]),
+          ...data.stock
+            .filter((s) => !s.deletedOn)
+            .map((x) => [x.name, "item:" + x.id]),
           ...data.orders.map((o) => ["#" + o.id, "order:" + o.id]),
         ]
           .filter(([n]) => n.toLowerCase().includes(q))
@@ -2680,7 +2845,8 @@ pages.Inventory = [
                 (s.archived
                   ? btn("Restore", "archive:" + s.id, "", "link")
                   : btn("Restock", "receive:" + s.id, "", "link")) +
-                btn("History", "stockCard:" + s.id, "", "link"),
+                btn("History", "stockCard:" + s.id, "", "link") +
+                deleteButton(s),
             ]),
         ) +
         '<section class="card list">' +
@@ -4039,7 +4205,7 @@ pages.Services = [
   () => {
     const rows = serviceRecords();
     const archived = data.stock.filter(
-      (s) => s.type === "Service" && s.archived,
+      (s) => s.type === "Service" && s.archived && !s.deletedOn,
     );
     return (
       '<div class="workIntro"><div><h2>Service presets</h2><p>' +
@@ -4097,7 +4263,8 @@ pages.Services = [
                 ? ""
                 : btn("Edit", "item:" + s.id, "", "link") +
                   btn("Copy", "preset:" + s.id, "", "link") +
-                  btn("Archive", "archive:" + s.id, "", "link")) +
+                  btn("Archive", "archive:" + s.id, "", "link") +
+                  deleteButton(s)) +
               "</div>",
           ]),
       ) +
@@ -4107,10 +4274,7 @@ pages.Services = [
           ")</summary>" +
           table(
             ["Service", ""],
-            archived.map((s) => [
-              esc(s.name),
-              btn("Restore", "archive:" + s.id),
-            ]),
+            archived.map((s) => [esc(s.name), catalogActions(s)]),
           ) +
           "</details>"
         : "")
@@ -4280,7 +4444,7 @@ actions.stockFilter = (value) => {
   render();
 };
 function stockVisible(s) {
-  if (s.type === "Service") return false;
+  if (s.deletedOn || s.type === "Service") return false;
   if (stockFilter === "archived") return !!s.archived;
   return !s.archived && (stockFilter !== "low" || available(data, s) <= s.min);
 }
@@ -4307,11 +4471,13 @@ actions.stockCard = (id) => {
       ". Orders commit stock immediately. Earlier balances use recorded dates.</p>" +
       '<div class="tools">' +
       (item.archived
-        ? btn("Restore", "archive:" + id)
+        ? btn("Restore", "archive:" + id) +
+          btn("Edit item", "editStock:" + id, "pencil")
         : btn("Restock", "receive:" + id, "package-plus", "primary") +
           btn("Adjust count", "adjust:" + id, "clipboard-check") +
           btn("Edit item", "editStock:" + id, "pencil") +
           btn("Archive", "archive:" + id)) +
+      deleteButton(item) +
       "</div>" +
       table(
         ["Date", "Movement", "Detail", "Change", "Balance"],
