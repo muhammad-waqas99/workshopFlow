@@ -338,7 +338,13 @@ export function priceLine(s, l, limited = false) {
     grade: s.grade || "",
   };
 }
-export function createTicket(d, v, staffId = null, workDay = day()) {
+export function createTicket(
+  d,
+  v,
+  staffId = null,
+  workDay = day(),
+  postedRevision,
+) {
   if (v.kind === "Reject") {
     const q = d.quotes.find((q) => q.id === v.id);
     assertInput(
@@ -500,6 +506,7 @@ export function createTicket(d, v, staffId = null, workDay = day()) {
     o.quoteId = q.id;
   }
   if (staffId) o.createdBy = staffId;
+  if (postedRevision) o.postedRevision = postedRevision;
   d.orders.unshift(o);
   return o;
 }

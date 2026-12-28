@@ -169,7 +169,7 @@ monitor((session) => {
 });
 function auth(register = false) {
   dismissToast();
-  root.innerHTML = `<div class="login"><section>${logo}<h1>${register ? "Create your workshop" : "Welcome back"}</h1><p>${register ? "Start with an empty workspace." : "Sign in to manage your workshop."}</p>
+  root.innerHTML = `<div class="login"><section>${logo}<h1>${register ? "Create your workshop" : "Welcome back"}</h1><p>${register ? "Start with an empty workspace." : "Use your admin or staff email to sign in."}</p>
  <form>${register ? '<label>Business name<input name="name" required maxlength="70"></label>' : ""}<label>Email<input type="email" name="email" required></label><label>Password<input name="password" type="password" minlength="8" required></label>
  <button class="primary">${register ? "Create workspace" : "Sign in"}</button></form><button id="toggle">${register ? "Back to sign in" : "Create a workshop"}</button><button id="sample">${icon("play", 15)} Explore demo</button></section></div>`;
   icons();
@@ -254,7 +254,7 @@ const badge = (s) =>
 const head = (title, action = "") =>
   `<div class="row"><h2>${title}</h2>${action}</div>`;
 const table = (cols, rows) =>
-  `<div class="scroll"><table><thead><tr>${cols.map((c) => "<th>" + c + "</th>").join("")}</tr></thead><tbody>${rows.map((r) => "<tr>" + r.map((v) => "<td>" + v + "</td>").join("") + "</tr>").join("") || `<tr><td class="blank" colspan="${cols.length}">No records to show</td></tr>`}</tbody></table></div>`;
+  `<div class="scroll"><table><thead><tr>${cols.map((c) => "<th>" + c + "</th>").join("")}</tr></thead><tbody>${rows.map((r) => "<tr>" + r.map((v, i) => '<td data-label="' + esc(cols[i]) + '">' + v + "</td>").join("") + "</tr>").join("") || `<tr><td class="blank" colspan="${cols.length}">No records to show</td></tr>`}</tbody></table></div>`;
 const ordersTable = (rows, debt = false) =>
   table(
     [
@@ -343,8 +343,8 @@ function render() {
  <nav>${entries}</nav>
  <div class="account"><span class="avatar">${limited ? "ST" : "AD"}</span><div><strong>${limited ? "Staff" : "Admin"}</strong><small>${esc(email)}</small></div>${btn("", "logout", "log-out", "plain")}</div></aside>
  <main><header>${btn("", "menu", "menu", "mobile plain")}<div class="crumb">${icon("panels-top-left")} Workspace ${icon("chevron-right", 14)} <b>${page}</b></div><div class="spacer"></div><button id="syncStatus" data-action="syncPanel" aria-live="polite"></button>${limited ? "" : btn("Search", "lookup", "search", "plain")}${limited ? "" : btn("", "alerts", "bell", "plain")}<span class="avatar">${limited ? "ST" : "AD"}</span></header>
- <article><div class="row title"><div><h1>${page}</h1><p>${page === "Dashboard" ? "Last " + period + " " + (period === 1 ? "day" : "days") + " · " + fmt(day(1 - period)) + (period === 1 ? "" : " – " + fmt(day())) : limited ? (page === "Orders" ? "Your orders · Staff access" : "Staff access · View only") : esc(data.name) + " · Main branch"}</p></div><div class="tools">${page === "Dashboard" ? `<div class="tabs periods" aria-label="Last days">${[1, 2, 3, 7, 30, 90].map((n) => btn(n + "D", "period:" + n, "", period === n ? "on" : "")).join("")}</div>` + btn("Counter sale", "newOrder:Sale", "shopping-cart") : ""}${page === "Counter sale" ? btn("Start sale", "newOrder:Sale", "plus", "primary") : page === "Quotations" ? btn("New quotation", "newOrder:Quotation", "plus", "primary") : (["Dashboard", "Orders", "Production"].includes(page) ? btn("Cutting and Modification Services", "cutting", "scissors") : "") + btn("New order", "newOrder", "plus", "primary")}</div></div>
- <div id="view">${pages[page][1]()}</div></article></main>`;
+ <article><div class="row title"><div><h1>${page}</h1><p>${page === "Dashboard" ? "Last " + period + " " + (period === 1 ? "day" : "days") + " · " + fmt(day(1 - period)) + (period === 1 ? "" : " – " + fmt(day())) : limited ? (page === "Orders" ? "Your orders · Staff access" : "Staff access · View only") : esc(data.name) + " · Main branch"}</p></div><div class="tools">${page === "Dashboard" ? btn("Counter sale", "newOrder:Sale", "shopping-cart") : ""}${page === "Counter sale" ? btn("Start sale", "newOrder:Sale", "plus", "primary") : page === "Quotations" ? btn("New quotation", "newOrder:Quotation", "plus", "primary") : (["Dashboard", "Orders", "Production"].includes(page) ? btn("Cutting and Modification Services", "cutting", "scissors") : "") + btn("New order", "newOrder", "plus", "primary")}</div></div>
+ <div id="view" data-view="${page}" class="${["Payroll", "Inventory", "Ledger", "Team", "Services", "Backups", "Catalog"].includes(page) ? "operational" : ""}">${pages[page][1]()}</div></article></main>`;
   icons();
   updateStatus();
   if (page === "Backups") actions.backupList();
@@ -451,7 +451,7 @@ function dashboard() {
         : `<circle cx="80" cy="80" r="65" pathLength="100" fill="none" stroke="${palette[i]}" stroke-width="21" stroke-dasharray="${Math.max(0.1, (v * 100) / queue.length - 0.9)} ${100 - Math.max(0.1, (v * 100) / queue.length - 0.9)}" stroke-dashoffset="${-start * 100}" transform="rotate(-90 80 80)"/>`;
     })
     .join("");
-  return `<div class="stats">${cards
+  return `${quickDesk(low)}<div class="row analyticsTop"><h2>Workshop performance</h2><div class="tabs periods" aria-label="Last days">${[1, 2, 3, 7, 30, 90].map((n) => btn(n + "D", "period:" + n, "", period === n ? "on" : "")).join("")}</div></div><div class="stats">${cards
     .map(([label, k, i, a], j) => {
       const value = m[k],
         diff = round(value - previous[k]);
@@ -1136,6 +1136,7 @@ Object.assign(actions, {
               updated,
               Math.round((available(d, s) + corrected - s.qty) * 1e4) / 1e4,
               v.countReason,
+              rev + 1,
             );
           }
           delete updated.countReason;
@@ -2320,7 +2321,9 @@ actions.job = (id) => {
         {
           staff: +v.staff,
           updatedOn: day(),
-          ...(v.status === "Cancelled" ? { cancelledOn: day() } : {}),
+          ...(v.status === "Cancelled"
+            ? { cancelledOn: day(), cancelledRevision: rev + 1 }
+            : {}),
         },
       );
     },
@@ -2354,13 +2357,14 @@ pages.Inventory = [
       : stockHeader() +
         list(
           "Stock on hand",
-          btn("Add item", "item", "plus") +
-            btn("Restock", "receive", "package-plus"),
+          '<div class="tools">' +
+            btn("Add item", "item", "plus") +
+            btn("Restock", "receive", "package-plus") +
+            "</div>",
           [
             "Item / category",
             "Cost",
-            "Sq ft rate",
-            "Full / unit rate",
+            "Selling rate",
             "Received",
             "Sold / committed",
             "Available",
@@ -2393,12 +2397,24 @@ pages.Inventory = [
                 esc(s.unit) +
                 "</small>",
               money(s.cost),
-              s.areaRate ? money(s.areaRate) : "—",
-              money(s.rate),
+              money(s.rate) +
+                " / " +
+                esc(s.unit) +
+                (s.areaRate
+                  ? "<small>" + money(s.areaRate) + " / sq ft</small>"
+                  : ""),
               s.qty,
               Math.round((s.qty - available(data, s)) * 10000) / 10000,
               available(data, s) + " " + esc(s.unit),
-              available(data, s) <= s.min ? "Low stock" : "In stock",
+              badge(
+                s.archived
+                  ? "Archived"
+                  : available(data, s) <= 0
+                    ? "Out of stock"
+                    : available(data, s) <= s.min
+                      ? "Low stock"
+                      : "In stock",
+              ),
               btn("Edit", "item:" + s.id, "", "link") +
                 (s.archived
                   ? btn("Restore", "archive:" + s.id, "", "link")
@@ -2458,7 +2474,11 @@ actions.receive = (initial) => {
       s.rate = v.rate;
       if (s.unit === "sheet") s.areaRate = v.areaRate;
       s.updatedOn = day();
-      d.purchases.unshift({ ...v, id: next(d.purchases) });
+      d.purchases.unshift({
+        ...v,
+        id: next(d.purchases),
+        postedRevision: rev + 1,
+      });
     },
     back,
     "Receive stock",
@@ -2571,10 +2591,8 @@ const payRow = (p) => {
     .sort()
     .at(-1);
   return [
-    p.month,
-    employeeName(p),
-    money(p.salary),
-    money(p.bonus),
+    employeeName(p) + "<small>" + esc(p.month) + "</small>",
+    money(p.salary) + "<small>Bonus " + money(p.bonus) + "</small>",
     money(p.deduction) + "<small>" + esc(p.deductionNote) + "</small>",
     money(p.advance),
     money(net(p)),
@@ -2614,10 +2632,8 @@ pages.Payroll = [
       "Monthly payroll",
       btn("Record salary", "salary", "plus"),
       [
-        "Month",
-        "Employee",
-        "Base",
-        "Bonus",
+        "Employee / month",
+        "Base salary",
         "Deductions",
         "Advance deducted",
         "Net payable",
@@ -4012,7 +4028,7 @@ actions.stockCard = (id) => {
   const history = movements(data, item).reverse();
   show(
     item.name,
-    '<div class="backupBox">' +
+    '<div class="backupBox moveTable">' +
       head(
         "Stock movements",
         badge(available(data, item) + " " + item.unit + " available"),
@@ -4033,7 +4049,7 @@ actions.stockCard = (id) => {
         ? btn("Restore", "archive:" + id)
         : btn("Restock", "receive:" + id, "package-plus", "primary") +
           btn("Adjust count", "adjust:" + id, "clipboard-check") +
-          btn("Edit item", "item:" + id, "pencil") +
+          btn("Edit item", "editStock:" + id, "pencil") +
           btn("Archive", "archive:" + id)) +
       "</div>" +
       table(
@@ -4050,6 +4066,11 @@ actions.stockCard = (id) => {
       ) +
       "</div>",
   );
+};
+actions.editStock = (id) => {
+  const back = () => actions.stockCard(id);
+  actions.item(id, back);
+  returnTo = back;
 };
 actions.stockOrder = (id, order) =>
   actions.order(order, () => actions.stockCard(id));
@@ -4077,6 +4098,7 @@ actions.adjust = (id) => {
         d.stock.find((s) => s.id === +id),
         v.count,
         v.reason,
+        rev + 1,
       ),
     back,
     "Post adjustment",
@@ -4210,3 +4232,102 @@ document.addEventListener("change", (e) => {
     ledgerAccount = $("[name=ledgerAccount]").value;
   render();
 });
+
+function quickDesk(low) {
+  const stock = data.stock.filter((s) => s.type !== "Service" && !s.archived);
+  const services = serviceRecords();
+  const openPay = data.payroll.filter((p) => salaryDue(p) > 0).length;
+  const buttons = [
+    ["productSale", "package", "Sell products", stock.length + " stock items"],
+    [
+      "page:Services",
+      "timer",
+      "Service presets",
+      services.filter((s) => s.unit === "hour").length + " hourly rates",
+    ],
+    [
+      "page:Inventory",
+      "warehouse",
+      "Inventory",
+      low.length ? low.length + " low stock" : "View stock",
+    ],
+    ["page:Ledger", "book-open-text", "Ledger", "Receipts & dues"],
+    [
+      "page:Payroll",
+      "wallet",
+      "Payroll",
+      openPay ? openPay + " unpaid" : "Salaries & advances",
+    ],
+    ["manage", "plus", "Add & manage", "Workshop records"],
+  ];
+  return (
+    '<section class="quickDesk" aria-label="Workshop shortcuts">' +
+    buttons
+      .map(([action, i, title, sub]) =>
+        btn(
+          "<span>" + title + "<small>" + sub + "</small></span>",
+          action,
+          i,
+          "deskLink",
+        ),
+      )
+      .join("") +
+    "</section>"
+  );
+}
+actions.manage = () => {
+  if (limited) return;
+  show(
+    "Add & manage",
+    '<div class="deskMenu">' +
+      [
+        [
+          "Stock & products",
+          [
+            ["New product", "newProduct", "package"],
+            ["New sheet", "newSheet", "layers"],
+            ["Add item", "item", "plus"],
+            ["Restock", "receive", "package-plus"],
+            ["Add supplier", "supplier", "truck"],
+            ["Categories & types", "catalogSetup", "tags"],
+          ],
+        ],
+        [
+          "Sales & services",
+          [
+            ["Hourly preset", "preset", "timer"],
+            ["New service", "newService", "wrench"],
+            ["New customer", "person", "user-plus"],
+            ["New quotation", "newOrder:Quotation", "file-text"],
+          ],
+        ],
+        [
+          "Team & records",
+          [
+            ["Add employee", "employee", "user-plus"],
+            ["Manage access", "page:Team", "shield-check"],
+            ["Salary", "salary", "wallet"],
+            ["Advance", "advance", "banknote"],
+            ["Expense", "expense", "receipt"],
+            ["Backups", "page:Backups", "database-backup"],
+          ],
+        ],
+      ]
+        .map(
+          ([heading, items]) =>
+            "<section><h3>" +
+            heading +
+            "</h3><div>" +
+            items
+              .map(([title, action, i]) => btn(title, "goTo:" + action, i))
+              .join("") +
+            "</div></section>",
+        )
+        .join("") +
+      "</div>",
+  );
+};
+actions.goTo = (action, ...args) => {
+  modal.close();
+  actions[action](...args);
+};

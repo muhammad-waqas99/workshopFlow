@@ -91,6 +91,39 @@ try {
     await done();
   };
   await capture("opsHome");
+  await click("manage");
+  await act("goTo:preset");
+  assert.equal(await field("unit").inputValue(), "hour");
+  await close();
+  for (const width of [320, 390, 768]) {
+    await p.setViewportSize({ width, height: 844 });
+    await p.emulateMedia({ reducedMotion: "reduce" });
+    for (const page of [
+      "Dashboard",
+      "Ledger",
+      "Inventory",
+      "Services",
+      "Team",
+      "Payroll",
+      "Backups",
+    ]) {
+      await p
+        .locator('nav [data-action="page:' + page + '"]')
+        .evaluate((b) => b.click());
+      if (width === 390 && ["Dashboard", "Ledger", "Inventory"].includes(page))
+        await capture("opsMobile" + page);
+      const overflow = await p.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      );
+      assert.ok(overflow <= 1, page + " overflow " + overflow + " at " + width);
+    }
+  }
+  await p.setViewportSize({ width: 1366, height: 900 });
+  await click("page:Dashboard");
+  console.log(
+    "Dashboard shortcuts and primary pages at mobile and tablet sizes passed.",
+  );
+
   await click("page:Backups");
   await p.waitForSelector("#dailyStatus summary");
   await p.click("#dailyStatus summary");

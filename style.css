@@ -2251,3 +2251,316 @@ textarea[name="memo"] {
     display: none;
   }
 }
+.quickDesk {
+  background: #fff;
+  border-radius: 14px;
+  border: 1px solid #dce3ee;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  padding: 10px 0;
+  margin-bottom: 20px;
+}
+.quickDesk .deskLink {
+  justify-content: flex-start;
+  text-align: left;
+  min-width: 0;
+  border: none;
+  border-left: 1px solid #e3e9f1;
+  border-radius: 0;
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 1.3;
+  gap: 10px;
+  white-space: normal;
+  color: #172739;
+}
+.quickDesk .deskLink:first-child {
+  border-left: 0;
+}
+.deskLink svg {
+  flex: none;
+  color: #2758ce;
+  width: 19px;
+  height: 19px;
+}
+.quickDesk .deskLink:last-child svg {
+  background: #244de4;
+  color: white;
+  border-radius: 7px;
+  padding: 3px;
+  width: 23px;
+  height: 23px;
+}
+.deskLink small {
+  display: block;
+  color: #566983;
+  font-weight: 450;
+  font-size: 11px;
+  margin-top: 4px;
+  line-height: 1.35;
+}
+.quickDesk .deskLink:hover,
+.deskMenu button:hover {
+  background: #eff4ff;
+  color: #143abb;
+}
+.analyticsTop {
+  display: flex;
+  justify-content: space-between;
+  margin: 18px 0 12px;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.analyticsTop .periods button {
+  min-width: 37px;
+  font-size: 12px;
+  padding: 6px 10px;
+}
+.deskMenu h3 {
+  font-size: 14px;
+  margin: 16px 0 10px;
+}
+.deskMenu section > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.deskMenu button {
+  align-items: center;
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: left;
+  padding: 12px;
+  min-width: 0;
+}
+.deskMenu svg {
+  color: #254ee5;
+  flex-shrink: 0;
+}
+@media (max-width: 1270px) {
+  .quickDesk {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 8px;
+  }
+  .quickDesk .deskLink:nth-child(4) {
+    border-left: 0;
+  }
+}
+@media (max-width: 650px) {
+  .quickDesk {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 2px;
+    margin-bottom: 12px;
+    padding: 6px 0;
+  }
+  .quickDesk .deskLink {
+    padding: 8px 10px;
+    gap: 7px;
+    font-size: 12px;
+  }
+  .quickDesk .deskLink:nth-child(odd) {
+    border-left: 0;
+  }
+  .quickDesk .deskLink:nth-child(4) {
+    border-left: 1px solid #e3e9f1;
+  }
+  .deskLink small {
+    font-size: 10px;
+  }
+  .quickDesk .deskLink svg {
+    width: 16px;
+    height: 16px;
+  }
+  .analyticsTop {
+    gap: 8px;
+  }
+  .analyticsTop .periods {
+    width: 100%;
+    justify-content: space-evenly;
+  }
+  .analyticsTop .periods button {
+    padding: 7px;
+    min-width: 0;
+    flex: 1;
+  }
+  .deskMenu section > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .deskMenu button {
+    font-size: 12px;
+    padding: 9px;
+    gap: 5px;
+  }
+  .ledgerPanel .tabs button {
+    padding-inline: 6px;
+    min-width: 0;
+    white-space: normal;
+  }
+  .ledgerPanel .tabs {
+    max-width: 100%;
+  }
+  .ledgerFilters label:has(select) {
+    flex-basis: 100%;
+  }
+  .ledgerFilters select {
+    max-width: 100%;
+  }
+}
+
+.quickDesk {
+  overflow: hidden;
+}
+#view.operational td,
+#view.operational th {
+  padding: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+}
+#view.operational td .link {
+  white-space: normal;
+  text-align: left;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  margin-right: 6px;
+}
+#view.operational td .link:last-child {
+  margin-right: 0;
+}
+#view.operational td .tools .link {
+  margin-right: 0;
+}
+#view.operational th {
+  overflow-wrap: normal;
+}
+#view.operational td small {
+  line-height: 1.5;
+}
+#view.operational .tools {
+  gap: 8px;
+}
+#view[data-view="Inventory"] .badge,
+#view[data-view="Payroll"] table {
+  font-variant-numeric: tabular-nums;
+}
+#view[data-view="Inventory"] .badge {
+  font-size: 11px;
+  white-space: nowrap;
+}
+#view[data-view="Payroll"] td,
+#view[data-view="Inventory"] td {
+  overflow-wrap: normal;
+}
+dialog:has(.moveTable) {
+  width: min(840px, 96vw);
+}
+.moveTable th,
+.backupBox th,
+.employeeRecord th {
+  overflow-wrap: normal;
+}
+@media screen and (max-width: 760px) {
+  #view.operational .scroll table,
+  #view.operational .scroll tbody,
+  .moveTable table,
+  .moveTable tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  #view.operational .scroll thead,
+  .moveTable thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  #view.operational .scroll tr,
+  .moveTable tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 12px;
+    gap: 10px 14px;
+    border-top: 1px solid #dbe4f0;
+  }
+  #view.operational .scroll tr td,
+  .moveTable td {
+    display: block;
+    white-space: normal;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    padding: 0;
+    border: 0;
+    text-align: left;
+    max-width: 100%;
+    line-height: 1.45;
+  }
+  #view.operational .scroll td:before,
+  .moveTable td:before {
+    content: attr(data-label);
+    display: block;
+    font-size: 11px;
+    color: #516681;
+    margin-bottom: 3px;
+  }
+  #view.operational
+    .scroll
+    td:is([data-label=""], [data-label="Actions"], .blank),
+  .moveTable td:nth-child(3) {
+    grid-column: 1/-1;
+  }
+  #view.operational .scroll td .tools {
+    flex-wrap: wrap;
+  }
+  #view.operational .scroll td .link {
+    margin-right: 8px;
+    min-height: 26px;
+    padding: 2px;
+  }
+  #view.operational td small {
+    white-space: normal;
+  }
+  #view.operational .ledgerFilters label {
+    flex: 1;
+    max-width: 100%;
+  }
+  #view.operational .ledgerFilters label:has(select) {
+    flex: 1 1 100%;
+  }
+  #view.operational .ledgerFilters select {
+    width: 100%;
+  }
+  #view.operational .ledgerFilters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ledgerFilters label:has(select) {
+    grid-column: 1/-1;
+  }
+  #view.operational .ledgerFilters label {
+    min-width: 0;
+  }
+  #view.operational .ledgerFilters input {
+    padding-inline: 4px;
+    min-width: 0;
+    font-size: 12px;
+  }
+  #view.operational .ledgerPanel {
+    padding: 12px;
+  }
+  #view.operational .ledgerPanel .scroll {
+    max-height: 70dvh;
+  }
+  #view.operational .ledgerPanel tr,
+  .moveTable tr {
+    padding-inline: 0;
+  }
+  #view.operational .ledgerPanel td:last-child {
+    grid-column: 1/-1;
+    font-weight: 600;
+  }
+  #view.operational .ledgerPanel .tabs {
+    min-width: 0;
+  }
+}

@@ -86,6 +86,7 @@ export function simulate(session, path, body) {
       body.ticket,
       staff ? next.staffId : null,
       body.workDay || day(),
+      body.rev + 1,
     );
     if (staff) {
       order.id = next.nextOrder++;

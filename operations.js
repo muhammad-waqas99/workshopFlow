@@ -11,7 +11,7 @@ import {
 } from "./model.js";
 const precision = (n) => Math.round(n * 10000) / 10000;
 
-export function correctStock(data, item, count, reason) {
+export function correctStock(data, item, count, reason, postedRevision) {
   assertInput(
     item && !item.archived && item.type !== "Service",
     "Select an active stock item.",
@@ -38,6 +38,7 @@ export function correctStock(data, item, count, reason) {
   item.updatedOn = day();
   (item.adjustments ??= []).push({
     date: day(),
+    postedRevision,
     before,
     count,
     quantity: delta,
@@ -51,6 +52,7 @@ export function movements(data, item) {
   for (const p of data.purchases.filter((p) => +p.item === item.id)) {
     rows.push({
       date: p.date,
+      sequence: p.postedRevision,
       source: "Receipt #" + p.id,
       quantity: +p.qty,
       detail:
@@ -62,6 +64,7 @@ export function movements(data, item) {
   for (const a of item.adjustments || []) {
     rows.push({
       date: a.date,
+      sequence: a.postedRevision,
       source: "Stock count",
       quantity: a.quantity,
       detail: a.reason,
@@ -88,6 +91,7 @@ export function movements(data, item) {
       ...base,
       source: "Order #" + order.id,
       date: order.date,
+      sequence: order.postedRevision,
       quantity: -used,
     });
     if (order.status === "Cancelled")
@@ -96,9 +100,14 @@ export function movements(data, item) {
         source: "Released #" + order.id,
         date: order.cancelledOn || order.updatedOn || order.date,
         quantity: used,
+        sequence: order.cancelledRevision || order.postedRevision,
       });
   }
-  rows.sort((a, b) => a.date.localeCompare(b.date));
+  rows.sort(
+    (a, b) =>
+      (a.date || "").localeCompare(b.date || "") ||
+      (a.sequence || 0) - (b.sequence || 0),
+  );
   rows.unshift({
     date: item.createdOn,
     source: "Opening / earlier stock",

@@ -558,7 +558,7 @@ createServer(async (req, res) => {
           } else if (path === "/api/ticket") {
             d = old;
             try {
-              createTicket(d, body.ticket, user.staffId, workDay);
+              createTicket(d, body.ticket, user.staffId, workDay, body.rev + 1);
             } catch (e) {
               return reply(400, e.message);
             }
