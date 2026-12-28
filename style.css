@@ -1936,3 +1936,91 @@ dialog:has(.picker) .basket label {
     gap: 9px;
   }
 }
+
+#syncStatus {
+  font-size: 12px;
+  font-weight: 600;
+  background: #fff6df;
+  color: #775209;
+  border: 1px solid #efdfbc;
+  border-radius: 99px;
+  padding: 6px 11px;
+  white-space: nowrap;
+  min-height: 30px;
+}
+#syncStatus::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+#syncStatus[data-state="Synced"] {
+  background: #ebfbf5;
+  color: #087456;
+  border-color: #c6eddf;
+}
+#syncStatus[data-state="Conflict"] {
+  background: #fff1f1;
+  color: #b22c30;
+  border-color: #ffd3d3;
+}
+.backupGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.backupGrid section:last-child {
+  grid-column: 1/-1;
+}
+.backupBox {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.backupBox .tools {
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.backupBox p {
+  line-height: 1.65;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.backupBox .check {
+  white-space: normal;
+  line-height: 1.5;
+  align-items: flex-start;
+}
+.backupBox .check input {
+  flex: none;
+}
+dialog .backupBox {
+  margin-top: 16px;
+}
+.backupBox label:has(input[type="date"]) {
+  min-width: 120px;
+  flex: 1;
+}
+.backupBox .scroll {
+  max-height: 42vh;
+}
+#backupList .tools {
+  flex-wrap: nowrap;
+}
+@media (max-width: 980px) {
+  .backupGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 560px) {
+  #syncStatus {
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+  header .avatar {
+    display: none;
+  }
+}

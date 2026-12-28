@@ -82,7 +82,7 @@ async function post(path, body, after, msg) {
     modal.close();
     render();
     after?.();
-    toast(msg);
+    toast(syncInfo().pending ? "Saved on this device · sync pending" : msg);
   } catch (e) {
     fail(e.message);
   } finally {
@@ -120,35 +120,53 @@ document.addEventListener(
   },
   true,
 );
-let pendingWrite;
-async function api(path, body) {
-  const posting = ["save", "ticket", "payroll"].includes(path);
-  if (posting) {
-    const payload = JSON.stringify([actor, path, body]);
-    if (pendingWrite?.payload !== payload)
-      pendingWrite = { payload, id: crypto.randomUUID() };
-    body = { ...body, requestId: pendingWrite.id };
-  }
-  const r = await fetch(
-    "/api/" + path,
-    body
-      ? {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...body, actor }),
-        }
-      : {},
-  );
-  const result = await r.json();
-  pendingWrite = null;
-  if (!r.ok) throw Error(result);
+import {
+  request,
+  archivedCopies,
+  readArchive,
+  syncInfo,
+  monitor,
+  flush,
+  recoveryCopy,
+  comparison,
+  useServer,
+  remote,
+} from "./offline.js";
+function adopt(result) {
   actor = result?.actor;
   limited = result?.role === "staff";
   access = result?.access || [];
-  data = result?.data;
+  data = result?.data ? structuredClone(result.data) : undefined;
   rev = result?.rev;
   email = result?.email;
 }
+async function api(path, body) {
+  adopt(await request(path, body, actor, rev));
+}
+if ("serviceWorker" in navigator)
+  navigator.serviceWorker
+    .register("/worker.js")
+    .catch(() => toast("Offline reload unavailable in this browser.", true));
+function updateStatus() {
+  const node = $("#syncStatus");
+  if (!node) return;
+  const info = syncInfo();
+  node.dataset.state = info.status;
+  node.textContent = info.status + (info.pending ? " · " + info.pending : "");
+  node.title = info.issue || "Connection and pending changes";
+  if (modal.open && $("#syncDetails") && info.status !== "Syncing" && !busy)
+    actions.syncPanel();
+}
+window.addEventListener("syncStatus", updateStatus);
+monitor((session) => {
+  if (!data || session.actor !== actor || busy) return;
+  if (modal.open && session.rev !== rev) {
+    toast("New records available. Reload when finished.");
+    return;
+  }
+  adopt(session);
+  if (!modal.open) render();
+});
 function auth(register = false) {
   dismissToast();
   root.innerHTML = `<div class="login"><section>${logo}<h1>${register ? "Create your workshop" : "Welcome back"}</h1><p>${register ? "Start with an empty workspace." : "Sign in to manage your workshop."}</p>
@@ -288,10 +306,12 @@ function render() {
   root.innerHTML = `<aside>${logo}<div class="workspace">${icon("store", 19)}<div><strong>${esc(data.name)}</strong><small>Main branch</small></div></div>
  <nav>${entries.map(([k, [i]], j) => (["WORKSPACE", "", "", "", "MANAGEMENT", "", "", "", "BUSINESS"][j] ? `<small>${j === 0 ? "Workspace" : j === 4 ? "Management" : "Business"}</small>` : "") + btn(k, "page:" + k, i, k === page ? "selected" : "")).join("")}</nav>
  <div class="account"><span class="avatar">${limited ? "ST" : "AD"}</span><div><strong>${limited ? "Staff" : "Admin"}</strong><small>${esc(email)}</small></div>${btn("", "logout", "log-out", "plain")}</div></aside>
- <main><header>${btn("", "menu", "menu", "mobile plain")}<div class="crumb">${icon("panels-top-left")} Workspace ${icon("chevron-right", 14)} <b>${page}</b></div><div class="spacer"></div>${limited ? "" : btn("Search", "lookup", "search", "plain")}${limited ? "" : btn("", "alerts", "bell", "plain")}<span class="avatar">${limited ? "ST" : "AD"}</span></header>
+ <main><header>${btn("", "menu", "menu", "mobile plain")}<div class="crumb">${icon("panels-top-left")} Workspace ${icon("chevron-right", 14)} <b>${page}</b></div><div class="spacer"></div><button id="syncStatus" data-action="syncPanel" aria-live="polite"></button>${limited ? "" : btn("Search", "lookup", "search", "plain")}${limited ? "" : btn("", "alerts", "bell", "plain")}<span class="avatar">${limited ? "ST" : "AD"}</span></header>
  <article><div class="row title"><div><h1>${page}</h1><p>${page === "Dashboard" ? "Last " + period + " " + (period === 1 ? "day" : "days") + " · " + fmt(day(1 - period)) + (period === 1 ? "" : " – " + fmt(day())) : limited ? "Your orders · Staff access" : esc(data.name) + " · Main branch"}</p></div><div class="tools">${page === "Dashboard" ? `<div class="tabs periods" aria-label="Last days">${[1, 2, 3, 7, 30, 90].map((n) => btn(n + "D", "period:" + n, "", period === n ? "on" : "")).join("")}</div>` + btn("Counter sale", "newOrder:Sale", "shopping-cart") : ""}${page === "Counter sale" ? btn("Start sale", "newOrder:Sale", "plus", "primary") : page === "Quotations" ? btn("New quotation", "newOrder:Quotation", "plus", "primary") : (["Dashboard", "Orders", "Production"].includes(page) ? btn("Cutting and Modification Services", "cutting", "scissors") : "") + btn("New order", "newOrder", "plus", "primary")}</div></div>
  <div id="view">${pages[page][1]()}</div></article></main>`;
   icons();
+  updateStatus();
+  if (page === "Backups") actions.backupList();
 }
 const palette = ["#355af6", "#ff8045", "#a68cf5", "#12a68b", "#74849d"];
 function trendSeries(rows, keys) {
@@ -579,7 +599,11 @@ async function save(fn, after) {
     modal.close();
     render();
     after?.();
-    toast("Changes saved");
+    toast(
+      syncInfo().pending
+        ? "Saved on this device · sync pending"
+        : "Changes saved",
+    );
   } catch (e) {
     fail(e.message);
   } finally {
@@ -769,7 +793,10 @@ actions.archive = (id) => {
         : " will be hidden from checkout. Existing bills and inventory history will stay on file.") +
       "</p>",
     (d) => {
-      d.stock.find((x) => x.id === +id).archived = !s.archived;
+      Object.assign(
+        d.stock.find((x) => x.id === +id),
+        { archived: !s.archived, updatedOn: day() },
+      );
     },
     null,
     s.archived ? "Restore" : "Archive",
@@ -848,6 +875,8 @@ function record(k, id, title, fields, validate, after) {
     (d, v) => {
       check(v.name, "Name is required.");
       validate?.(d, v);
+      v.updatedOn = day();
+      if (!id) v.createdOn = day();
       if (id)
         Object.assign(
           d[k].find((r) => r.id === +id),
@@ -1019,7 +1048,13 @@ Object.assign(actions, {
         }
         if (!v.category) v.subcategory = "";
         delete v.duplicate;
-        const updated = { ...s, ...v, id: id ? +id : next(d.stock) };
+        const updated = {
+          ...s,
+          ...v,
+          updatedOn: day(),
+          ...(!id ? { createdOn: day() } : {}),
+          id: id ? +id : next(d.stock),
+        };
         for (const key of service
           ? ["productType", "grade", "thickness", "finish", "colour"]
           : ["machine", "serviceDetails"])
@@ -1453,6 +1488,7 @@ function checkout() {
       c.productType = e.target.name === "itemProductType" ? e.target.value : "";
       $("#itemFilters").innerHTML = itemFilters();
       updateFilters();
+      f.elements[e.target.name].focus({ preventScroll: true });
       $("#productSearch").value = "";
       $("#products").innerHTML = productList();
       icons();
@@ -1907,7 +1943,7 @@ Object.assign(actions, {
           delete v["jobDetails" + i];
           delete v["jobCost" + i];
         });
-        Object.assign(target, v);
+        Object.assign(target, v, { updatedOn: day() });
       },
       again,
     );
@@ -2183,7 +2219,7 @@ actions.job = (id) => {
       Object.assign(
         d.orders.find((x) => x.id === +id),
         v,
-        { staff: +v.staff },
+        { staff: +v.staff, updatedOn: day() },
       );
     },
     again,
@@ -2288,6 +2324,7 @@ actions.receive = (initial) => {
       s.qty = round(s.qty + v.qty);
       s.rate = v.rate;
       if (s.unit === "sheet") s.areaRate = v.areaRate;
+      s.updatedOn = day();
       d.purchases.unshift({ ...v, id: next(d.purchases) });
     },
   );
@@ -2692,7 +2729,10 @@ actions.expense = (id) => {
       if (id) {
         const old = d.expenses.find((r) => r.id === +id);
         const { history, ...previous } = old;
-        Object.assign(old, v, { history: [...(history || []), previous] });
+        Object.assign(old, v, {
+          updatedOn: day(),
+          history: [...(history || []), previous],
+        });
       } else d.expenses.unshift({ ...v, id: next(d.expenses) });
     },
   );
@@ -3045,4 +3085,395 @@ actions.shareOrder = (id) => {
       !!o.customerName &&
       (o.customerName !== person.name || o.customerPhone !== person.phone),
   );
+};
+
+import { downloadJson, periodExport } from "./backup.js";
+const timestamp = (value) => new Date(value).toLocaleString("en-GB");
+function compareCounts(local, other, label) {
+  const keys = limited
+    ? ["Orders", "Stock"]
+    : [
+        "Orders",
+        "Quotes",
+        "Customers",
+        "Stock",
+        "Expenses",
+        "Purchases",
+        "Staff",
+        "Payroll",
+        "Advances",
+      ];
+  return table(
+    ["Records", "Current", label],
+    keys.map((n) => [
+      n,
+      local[n.toLowerCase()].length,
+      other[n.toLowerCase()].length,
+    ]),
+  );
+}
+function localCopy() {
+  downloadJson(recoveryCopy(), "device");
+}
+actions.localCopy = localCopy;
+actions.syncPanel = () => {
+  const info = syncInfo();
+  show(
+    "Device sync",
+    '<div class="backupBox" id="syncDetails">' +
+      head(esc(info.status), badge(info.pending + " pending")) +
+      "<p>" +
+      esc(
+        info.issue ||
+          (info.pending
+            ? "Keep this browser profile and reopen this address to sync."
+            : info.status === "Offline"
+              ? "Using the last copy on this device. Reconnect before your sign-in expires."
+              : "No changes waiting on this device."),
+      ) +
+      "</p>" +
+      (info.pending
+        ? table(
+            ["Waiting to sync", "Work date", "Base version"],
+            info.queue.map((r) => [esc(r.action), fmt(r.date), r.rev]),
+          )
+        : "") +
+      '<p>Keep the app open to sync automatically. Offline order numbers are provisional. Sign-in, access management and full backups need the local server. Keep local files private. Device copies are for manual recovery.</p><div class="tools">' +
+      btn("Retry sync", "retrySync", "refresh-cw", "primary") +
+      btn("Download device copy", "localCopy", "download") +
+      (info.pending && info.status === "Conflict"
+        ? btn("Compare records", "compareSync", "git-compare")
+        : "") +
+      '</div><div id="archivedChanges" hidden></div></div>',
+  );
+  const node = $("#archivedChanges");
+  archivedCopies()
+    .then((dates) => {
+      if (!dates.length) return;
+      node.hidden = false;
+      node.innerHTML =
+        "<details><summary>Previous conflicts · " +
+        dates.length +
+        '</summary><div class="tools">' +
+        dates
+          .map((date) =>
+            btn(esc(timestamp(date)), "downloadArchive:" + date, "download"),
+          )
+          .join("") +
+        "</div></details>";
+      icons();
+    })
+    .catch(() => {
+      node.textContent = "Unable to read previous device copies.";
+      node.hidden = false;
+    });
+};
+actions.downloadArchive = async (date) => {
+  try {
+    downloadJson(await readArchive(date), "conflict-" + date);
+  } catch (e) {
+    fail(e.message);
+  }
+};
+actions.retrySync = async () => {
+  if (busy) return;
+  busy = true;
+  try {
+    const session = await flush(true);
+    if (session) {
+      adopt(session);
+      render();
+    }
+    if (modal.open) actions.syncPanel();
+  } catch (e) {
+    fail(e.message);
+  } finally {
+    busy = false;
+  }
+};
+function conflictDetails(local, remoteData) {
+  const rows = [];
+  const names = limited
+    ? ["orders"]
+    : [
+        "orders",
+        "quotes",
+        "customers",
+        "stock",
+        "expenses",
+        "staff",
+        "purchases",
+        "suppliers",
+        "payroll",
+        "advances",
+      ];
+  for (const group of names) {
+    const left = new Map(local[group].map((r) => [r.id, r]));
+    const right = new Map(remoteData[group].map((r) => [r.id, r]));
+    for (const id of new Set([...left.keys(), ...right.keys()])) {
+      const l = left.get(id),
+        r = right.get(id);
+      if (JSON.stringify(l) === JSON.stringify(r)) continue;
+      const fields =
+        l && r
+          ? [...new Set([...Object.keys(l), ...Object.keys(r)])]
+              .filter((k) => JSON.stringify(l[k]) !== JSON.stringify(r[k]))
+              .join(", ")
+          : l
+            ? "Device only"
+            : "Server only";
+      if (fields)
+        rows.push([
+          esc(group + " #" + id),
+          esc(
+            l?.name ||
+              l?.customerName ||
+              l?.employeeName ||
+              r?.name ||
+              r?.customerName ||
+              r?.employeeName ||
+              "—",
+          ),
+          esc(fields),
+        ]);
+      if (rows.length === 30) break;
+    }
+    if (rows.length === 30) break;
+  }
+  return rows.length
+    ? "<details open><summary>Differences by record ID · first 30</summary>" +
+        table(["Record", "Name", "Difference"], rows) +
+        "</details>"
+    : "";
+}
+actions.compareSync = async () => {
+  try {
+    const fresh = await comparison();
+    if (!modal.open || !syncInfo().pending) return;
+    show(
+      "Review unsynced changes",
+      '<div class="backupBox"><p>Server version ' +
+        fresh.rev +
+        " · " +
+        syncInfo().pending +
+        " local changes waiting. Review both files for exact differences. Nothing will be merged automatically.</p>" +
+        compareCounts(data, fresh.data, "Server") +
+        conflictDetails(data, fresh.data) +
+        '<div class="tools">' +
+        btn("Download local changes", "localCopy", "download") +
+        btn("Download server records", "serverCopy", "download") +
+        '</div><label class="check"><input type="checkbox" id="acceptServer">I saved the local changes and will re-enter any missing records manually. Replace this device’s copy and clear its queue.</label>' +
+        '<div class="tools">' +
+        btn("Keep pending", "syncPanel") +
+        btn("Use server records", "useServer", "database", "primary") +
+        "</div></div>",
+    );
+    const confirm = $("#acceptServer"),
+      apply = $('[data-action="useServer"]');
+    confirm.disabled = apply.disabled = true;
+    $('dialog [data-action="localCopy"]').onclick = () => {
+      confirm.disabled = false;
+    };
+    $('dialog [data-action="serverCopy"]').onclick = () =>
+      downloadJson(
+        {
+          format: "workshopFlow-comparison",
+          rev: fresh.rev,
+          data: limited ? { orders: fresh.data.orders } : fresh.data,
+        },
+        "comparison",
+      );
+    confirm.onchange = () => {
+      apply.disabled = !confirm.checked;
+    };
+    apply.onclick = async () => {
+      if (!confirm.checked || busy) return;
+      busy = true;
+      try {
+        adopt(await useServer(fresh.rev));
+        modal.close();
+        render();
+        toast("Server records loaded. Review the downloaded changes.");
+      } catch (e) {
+        fail(e.message);
+      } finally {
+        busy = false;
+      }
+    };
+  } catch (e) {
+    fail(e.message);
+  }
+};
+pages.Backups = [
+  "database-backup",
+  () => `
+ <div class="backupGrid">
+ <section class="card backupBox">${head("Full backup", icon("database-backup", 22))}
+ <p>Save all workshop records and download a signed JSON file. Restore on this installation with the same admin account. Logins and passwords are excluded.</p>
+ <div class="tools">${btn("Create & download", "createBackup", "download", "primary")}${btn("Restore from file", "uploadBackup", "upload")}</div>
+ <input hidden id="backupInput" type="file" accept=".json,application/json">
+ <p>Connect to the workshop server and finish syncing first. Offline? Download a device copy for manual recovery.</p>
+ <div class="tools">${btn("Download device copy", "localCopy", "hard-drive-download")}</div></section>
+ <section class="card backupBox">${head("Date range", icon("calendar-days", 22))}
+ <p>Export activity with linked items, invoices, receipts, expenses and payroll. Includes both dates. For review only.</p>
+ <div class="tools">${btn("Last 7 days", "range:7")}${btn("Last 30 days", "range:30") + btn("Previous month", "range:month")}</div>
+ <div class="tools">${date("exportStart", "From", day(-6))}${date("exportEnd", "Through")}</div>
+ <div class="tools">${btn("Download JSON", "exportPeriod", "download")}</div></section>
+ <section class="card backupBox">${head("Saved backups", btn("Refresh", "backupList", "refresh-cw"))}
+ <p>Keep a private copy outside this device. Saved versions share the same local database. Restoring creates a safety copy first.</p>
+ <div id="backupList" aria-live="polite">Loading backups…</div></section></div>`,
+];
+actions.range = (n) => {
+  if (n === "month") {
+    const today = new Date();
+    const first = new Date(today.getFullYear(), today.getMonth(), 1);
+    $("[name=exportStart]").value = day(
+      0,
+      new Date(today.getFullYear(), today.getMonth() - 1, 1),
+    );
+    $("[name=exportEnd]").value = day(-1, first);
+    return;
+  }
+  $("[name=exportStart]").value = day(1 - Number(n));
+  $("[name=exportEnd]").value = day();
+};
+actions.exportPeriod = () => {
+  try {
+    const start = $("[name=exportStart]").value,
+      end = $("[name=exportEnd]").value;
+    downloadJson(
+      { ...periodExport(data, start, end), pending: syncInfo().pending },
+      start + "-to-" + end,
+    );
+  } catch (e) {
+    fail(e.message);
+  }
+};
+async function backupRequest(action, body = {}) {
+  const info = syncInfo();
+  check(
+    !limited && !info.pending,
+    "Finish syncing before managing full backups.",
+  );
+  try {
+    return await remote("backup", {
+      action,
+      actor,
+      rev,
+      workspace: info.workspace,
+      ...body,
+    });
+  } catch (e) {
+    throw e.status
+      ? e
+      : Error(
+          "Connect to the workshop server for full backups. Date exports and device copies work offline.",
+        );
+  }
+}
+actions.backupList = async () => {
+  const node = $("#backupList");
+  if (!node) return;
+  try {
+    const rows = await backupRequest("list");
+    node.innerHTML = rows.length
+      ? table(
+          ["Saved", "Version", "Source", "Actions"],
+          rows.map((r) => [
+            esc(timestamp(r.created)),
+            r.revision,
+            esc(r.reason),
+            '<div class="tools">' +
+              btn("Download", "readBackup:" + r.id, "download") +
+              btn("Preview restore", "previewBackup:" + r.id, "history") +
+              "</div>",
+          ]),
+        )
+      : "<p>No backups yet. Create a full backup to start.</p>";
+    icons();
+  } catch (e) {
+    node.textContent = e.message;
+  }
+};
+actions.createBackup = async () => {
+  if (busy) return;
+  busy = true;
+  try {
+    const file = await backupRequest("create");
+    downloadJson(file, "full-v" + file.rev);
+    await actions.backupList();
+    toast("Full backup saved");
+  } catch (e) {
+    fail(e.message);
+  } finally {
+    busy = false;
+  }
+};
+actions.readBackup = async (id) => {
+  try {
+    const file = await backupRequest("read", { id: +id });
+    downloadJson(file, "full-v" + file.rev);
+  } catch (e) {
+    fail(e.message);
+  }
+};
+actions.uploadBackup = () => {
+  const input = $("#backupInput");
+  input.value = "";
+  input.onchange = async () => {
+    if (!input.files.length) return;
+    try {
+      const file = JSON.parse(await input.files[0].text());
+      check(
+        file?.format === "workshopFlow-full",
+        "Choose a signed full backup. Period and device exports are for review only.",
+      );
+      await actions.previewBackup(null, file);
+    } catch (e) {
+      fail(
+        e instanceof SyntaxError ? "Choose a valid JSON backup." : e.message,
+      );
+    }
+  };
+  input.click();
+};
+actions.previewBackup = async (id, file) => {
+  try {
+    const source = id ? { id: +id } : { file };
+    const expected = rev;
+    const copy = await backupRequest("read", source);
+    if (page !== "Backups" || rev !== expected || modal.open) return;
+    show(
+      "Restore full backup",
+      '<div class="backupBox"><p>' +
+        esc(copy.data.name) +
+        " · " +
+        esc(timestamp(copy.created)) +
+        " · version " +
+        copy.rev +
+        "</p>" +
+        compareCounts(data, copy.data, "Backup") +
+        '<p>Finish syncing on all devices first. A safety copy of current records will be saved. Staff access is removed for missing or changed employees.</p><label class="check"><input id="restoreConfirm" type="checkbox">Replace all current workshop records with this backup</label><div class="tools">' +
+        btn("Cancel", "close") +
+        btn("Restore records", "confirmRestore", "history", "primary") +
+        "</div></div>",
+    );
+    const confirm = $("#restoreConfirm"),
+      apply = $('[data-action="confirmRestore"]');
+    apply.disabled = true;
+    confirm.onchange = () => {
+      apply.disabled = !confirm.checked;
+    };
+    apply.onclick = () => {
+      if (confirm.checked)
+        post(
+          "restore",
+          { ...source, rev: expected, confirm: true, preview: copy.signature },
+          null,
+          "Restored. A safety copy was saved.",
+        );
+    };
+  } catch (e) {
+    fail(e.message);
+  }
 };
