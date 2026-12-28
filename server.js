@@ -78,6 +78,8 @@ function staffView(d, id) {
         colour,
         finish,
         serviceDetails,
+        defaultMinutes,
+        defaultQty,
         machine,
         sku,
       }) => ({
@@ -98,6 +100,8 @@ function staffView(d, id) {
         colour,
         finish,
         serviceDetails,
+        defaultMinutes,
+        defaultQty,
         machine,
         sku,
         available:

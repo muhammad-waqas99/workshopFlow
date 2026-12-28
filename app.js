@@ -299,19 +299,52 @@ document.addEventListener("click", (e) => {
 });
 function render() {
   dismissToast();
-  if (limited) page = "Orders";
-  const entries = Object.entries(pages).filter(
-    ([k]) => !limited || k === "Orders",
-  );
+  if (limited && !["Orders", "Inventory", "Services"].includes(page))
+    page = "Orders";
+  const groups = limited
+    ? { "Order desk": ["Orders", "Inventory", "Services"] }
+    : {
+        Workspace: [
+          "Dashboard",
+          "Orders",
+          "Counter sale",
+          "Quotations",
+          "Customers",
+        ],
+        Workshop: ["Production", "Inventory", "Services", "Catalog"],
+        Business: [
+          "Ledger",
+          "Team",
+          "Payroll",
+          "Expenses",
+          "Reports",
+          "Backups",
+        ],
+      };
+  const entries = Object.entries(groups)
+    .map(
+      ([title, keys]) =>
+        "<small>" +
+        title +
+        "</small>" +
+        keys
+          .filter((k) => pages[k])
+          .map((k) =>
+            btn(k, "page:" + k, pages[k][0], k === page ? "selected" : ""),
+          )
+          .join(""),
+    )
+    .join("");
   root.innerHTML = `<aside>${logo}<div class="workspace">${icon("store", 19)}<div><strong>${esc(data.name)}</strong><small>Main branch</small></div></div>
- <nav>${entries.map(([k, [i]], j) => (["WORKSPACE", "", "", "", "MANAGEMENT", "", "", "", "BUSINESS"][j] ? `<small>${j === 0 ? "Workspace" : j === 4 ? "Management" : "Business"}</small>` : "") + btn(k, "page:" + k, i, k === page ? "selected" : "")).join("")}</nav>
+ <nav>${entries}</nav>
  <div class="account"><span class="avatar">${limited ? "ST" : "AD"}</span><div><strong>${limited ? "Staff" : "Admin"}</strong><small>${esc(email)}</small></div>${btn("", "logout", "log-out", "plain")}</div></aside>
  <main><header>${btn("", "menu", "menu", "mobile plain")}<div class="crumb">${icon("panels-top-left")} Workspace ${icon("chevron-right", 14)} <b>${page}</b></div><div class="spacer"></div><button id="syncStatus" data-action="syncPanel" aria-live="polite"></button>${limited ? "" : btn("Search", "lookup", "search", "plain")}${limited ? "" : btn("", "alerts", "bell", "plain")}<span class="avatar">${limited ? "ST" : "AD"}</span></header>
- <article><div class="row title"><div><h1>${page}</h1><p>${page === "Dashboard" ? "Last " + period + " " + (period === 1 ? "day" : "days") + " · " + fmt(day(1 - period)) + (period === 1 ? "" : " – " + fmt(day())) : limited ? "Your orders · Staff access" : esc(data.name) + " · Main branch"}</p></div><div class="tools">${page === "Dashboard" ? `<div class="tabs periods" aria-label="Last days">${[1, 2, 3, 7, 30, 90].map((n) => btn(n + "D", "period:" + n, "", period === n ? "on" : "")).join("")}</div>` + btn("Counter sale", "newOrder:Sale", "shopping-cart") : ""}${page === "Counter sale" ? btn("Start sale", "newOrder:Sale", "plus", "primary") : page === "Quotations" ? btn("New quotation", "newOrder:Quotation", "plus", "primary") : (["Dashboard", "Orders", "Production"].includes(page) ? btn("Cutting and Modification Services", "cutting", "scissors") : "") + btn("New order", "newOrder", "plus", "primary")}</div></div>
+ <article><div class="row title"><div><h1>${page}</h1><p>${page === "Dashboard" ? "Last " + period + " " + (period === 1 ? "day" : "days") + " · " + fmt(day(1 - period)) + (period === 1 ? "" : " – " + fmt(day())) : limited ? (page === "Orders" ? "Your orders · Staff access" : "Staff access · View only") : esc(data.name) + " · Main branch"}</p></div><div class="tools">${page === "Dashboard" ? `<div class="tabs periods" aria-label="Last days">${[1, 2, 3, 7, 30, 90].map((n) => btn(n + "D", "period:" + n, "", period === n ? "on" : "")).join("")}</div>` + btn("Counter sale", "newOrder:Sale", "shopping-cart") : ""}${page === "Counter sale" ? btn("Start sale", "newOrder:Sale", "plus", "primary") : page === "Quotations" ? btn("New quotation", "newOrder:Quotation", "plus", "primary") : (["Dashboard", "Orders", "Production"].includes(page) ? btn("Cutting and Modification Services", "cutting", "scissors") : "") + btn("New order", "newOrder", "plus", "primary")}</div></div>
  <div id="view">${pages[page][1]()}</div></article></main>`;
   icons();
   updateStatus();
   if (page === "Backups") actions.backupList();
+  $("nav .selected")?.scrollIntoView({ block: "nearest" });
 }
 const palette = ["#355af6", "#ff8045", "#a68cf5", "#12a68b", "#74849d"];
 function trendSeries(rows, keys) {
@@ -888,8 +921,8 @@ function record(k, id, title, fields, validate, after) {
   );
 }
 Object.assign(actions, {
-  item: (id, after, initialType, asSheet = false) => {
-    const s = find("stock", id) || {},
+  item: (id, after, initialType, asSheet = false, preset = null) => {
+    const s = find("stock", id) || preset || {},
       baseType = s.type || initialType || "Product";
     let code = +id || next(data.stock);
     while (
@@ -901,26 +934,28 @@ Object.assign(actions, {
     const unitFor = (t) =>
       t === "Service" ? "job" : t === "Material" ? "sheet" : "piece";
     const selected = s.unit || unitFor(baseType);
-    const title = id
-      ? "Edit item"
-      : initialType === "Service"
-        ? "New service"
-        : asSheet
-          ? "New sheet"
-          : initialType === "Product"
-            ? "New product"
-            : "Add item";
+    const title = preset
+      ? "New service preset"
+      : id
+        ? "Edit item"
+        : initialType === "Service"
+          ? "New service"
+          : asSheet
+            ? "New sheet"
+            : initialType === "Product"
+              ? "New product"
+              : "Add item";
     show(
       title,
       `<form id="catalogForm">
-    ${field("name", "Name", s.name)}${options("type", "Type", ["Product", "Material", "Service"], baseType)}
+    ${field("name", "Name", s.name)}${options("type", "Type", preset ? ["Service"] : ["Product", "Material", "Service"], baseType)}
     ${field("sku", "SKU / variant code", s.sku || "WF" + code)}
     ${options("unit", "Billing unit", [...new Set([...units, selected])], selected)}
     <div class="wide fields" id="specific"></div>
     ${num("rate", "Selling rate", s.rate)}${num("cost", "Cost per unit", s.cost)}
     <div class="wide">${optional("notes", "Short note", s.notes)}</div>
     <label class="check wide" hidden id="duplicateWarning"><input type="checkbox" name="duplicate">This name exists. Keep a separate item with a different SKU.</label>
-    <button class="primary">Save ${initialType === "Service" ? "service" : "item"}</button></form>`,
+    <button class="primary">Save ${preset ? "preset" : initialType === "Service" ? "service" : "item"}</button>${preset ? '<button name="morePresets" type="submit">Save & add another</button>' : ""}</form>`,
     );
     const form = $("#catalogForm"),
       f = form.elements;
@@ -954,6 +989,17 @@ Object.assign(actions, {
       $("#specific").innerHTML = service
         ? classification("category", "operation", x.category) +
           child +
+          (unit === "hour"
+            ? '<label>Default duration (minutes)<input type="number" name="defaultMinutes" min="1" max="999999" step="1" required value="' +
+              esc(x.defaultMinutes ?? 60) +
+              '"></label>'
+            : ["running foot", "sheet"].includes(unit)
+              ? ""
+              : num(
+                  "defaultQty",
+                  "Default quantity (" + esc(unit) + ")",
+                  x.defaultQty ?? 1,
+                )) +
           optional("machine", "Expected machine", x.machine) +
           '<div class="wide">' +
           optional("serviceDetails", "Service details", x.serviceDetails) +
@@ -1033,39 +1079,52 @@ Object.assign(actions, {
     form.onsubmit = (e) => {
       e.preventDefault();
       const v = values(form);
-      save((d) => {
-        check(v.name && v.sku, "Name and SKU are required.");
-        const service = v.type === "Service";
-        for (const key of ["category", "subcategory", "productType"]) {
-          if (v[key] === "__create")
-            v[key] = addLabel(
-              d,
-              service && key === "category" ? "operation" : key,
-              v["new" + key],
-              v.category,
-            );
-          delete v["new" + key];
-        }
-        if (!v.category) v.subcategory = "";
-        delete v.duplicate;
-        const updated = {
-          ...s,
-          ...v,
-          updatedOn: day(),
-          ...(!id ? { createdOn: day() } : {}),
-          id: id ? +id : next(d.stock),
-        };
-        for (const key of service
-          ? ["productType", "grade", "thickness", "finish", "colour"]
-          : ["machine", "serviceDetails"])
-          delete updated[key];
-        if (updated.unit !== "sheet" || service)
-          for (const key of ["width", "length", "areaRate"])
+      save(
+        (d) => {
+          check(v.name && v.sku, "Name and SKU are required.");
+          const service = v.type === "Service";
+          for (const key of ["category", "subcategory", "productType"]) {
+            if (v[key] === "__create")
+              v[key] = addLabel(
+                d,
+                service && key === "category" ? "operation" : key,
+                v["new" + key],
+                v.category,
+              );
+            delete v["new" + key];
+          }
+          if (!v.category) v.subcategory = "";
+          delete v.duplicate;
+          delete v.morePresets;
+          const updated = {
+            ...s,
+            ...v,
+            updatedOn: day(),
+            ...(!id ? { createdOn: day() } : {}),
+            id: id ? +id : next(d.stock),
+          };
+          for (const key of service
+            ? ["productType", "grade", "thickness", "finish", "colour"]
+            : ["machine", "serviceDetails"])
             delete updated[key];
-        if (service) updated.qty = updated.min = 0;
-        if (id) d.stock[d.stock.findIndex((r) => r.id === +id)] = updated;
-        else d.stock.push(updated);
-      }, after);
+          if (updated.unit !== "sheet" || service)
+            for (const key of ["width", "length", "areaRate"])
+              delete updated[key];
+          if (!service || updated.unit !== "hour")
+            delete updated.defaultMinutes;
+          if (
+            !service ||
+            ["hour", "running foot", "sheet"].includes(updated.unit)
+          )
+            delete updated.defaultQty;
+          if (service) updated.qty = updated.min = 0;
+          if (id) d.stock[d.stock.findIndex((r) => r.id === +id)] = updated;
+          else d.stock.push(updated);
+        },
+        e.submitter?.name === "morePresets"
+          ? () => actions.preset(data.stock.at(-1).id)
+          : after,
+      );
     };
   },
   person: (id, after) =>
@@ -1135,6 +1194,7 @@ const lineInfo = (l) =>
   [
     l.category,
     l.subcategory,
+    l.machine,
     l.linear ? l.count + " × " + l.length + " ft" : "",
     l.sheetWidth ? "Sheet " + l.sheetWidth + " × " + l.sheetLength + " ft" : "",
     l.thickness,
@@ -1205,6 +1265,7 @@ function customerMatches(query = "") {
 }
 const modeNames = [
   ["all", "All items"],
+  ["goods", "All products & materials"],
   ["service", "Services & modifications"],
   ["cut", "Sheet (Cut Sq.Ft.)"],
   ["full", "Sheet (Full 4x8)"],
@@ -1291,6 +1352,7 @@ function productList(query = "") {
       hw = !service && !sheet && s.category === "Hardware";
     const matches = {
       all: true,
+      goods: !service,
       service,
       cut: sheet,
       full: sheet,
@@ -1353,7 +1415,7 @@ function lineEditor(l, j) {
   const s = find("stock", l.item),
     area = l.cut || l.dimensions;
   if (cart.quoteId)
-    return `<p>${esc(l.name)} · ${l.qty} ${esc(l.unit)} · ${money(l.qty * l.rate)}</p>`;
+    return `<p>${esc(l.name)} · ${l.durationMinutes != null ? durationText(l.durationMinutes) : l.qty + " " + esc(l.unit)} · ${money(l.qty * l.rate)}</p>`;
   return `<section class="lineEditor" data-index="${j}"><div class="row"><strong>${esc(s.name)}</strong>${btn("Remove", "remove:" + j, "x", "plain")}</div>
  <small>${[s.category, s.subcategory, s.type, s.productType, s.grade, s.finish, s.colour, s.serviceDetails, s.machine, s.thickness, s.unit, s.width && s.length ? s.width + " × " + s.length + " ft" : "", s.notes, s.type !== "Service" ? "Available " + (limited ? s.available : available(data, s)) : "", l.cut && !l.external ? "Stock use estimated by area" : ""].filter(Boolean).map(esc).join(" · ")}</small>
  <div class="fields">
@@ -1380,7 +1442,7 @@ function lineEditor(l, j) {
          )
        : ""
  }
- ${s.unit === "running foot" ? num("length", "Length (ft)", l.length) + num("count", "Pieces", l.count) : area ? num("width", "Width (ft)", l.width) + num("length", "Length (ft)", l.length) + num("count", "Pieces", l.count) : num("qty", "Quantity (" + esc(s.unit) + ")", l.qty)}
+ ${s.unit === "hour" && l.durationMinutes != null ? '<label>Duration (minutes)<input type="number" min="1" step="1" max="999999" required name="durationMinutes" value="' + esc(l.durationMinutes) + '"></label>' : s.unit === "running foot" ? num("length", "Length (ft)", l.length) + num("count", "Pieces", l.count) : area ? num("width", "Width (ft)", l.width) + num("length", "Length (ft)", l.length) + num("count", "Pieces", l.count) : num("qty", "Quantity (" + esc(s.unit) + ")", l.qty)}
  ${field("rate", "Rate / " + esc(area ? "sq ft" : s.unit), l.rate, "number", (limited && s.id > 0) || l.external ? "readonly" : "")}
  ${s.type === "Material" ? options("owner", "Material from", ["Workshop", "Customer"], l.external ? "Customer" : "Workshop") : ""}
  ${s.type === "Service" ? optional("details", "Job details", l.details) + (limited ? "" : field("jobCost", "Job cost (optional)", l.jobCost ?? "", "number", "optional")) : ""}
@@ -1415,14 +1477,17 @@ function syncCart() {
             : +el.value
           : el.value;
     const area = l.cut || l.dimensions;
+    if (l.durationMinutes != null) l.qty = l.durationMinutes / 60;
     if (area) l.qty = round(l.width * l.length * l.count);
     if (s.unit === "running foot") l.qty = round(l.length * l.count);
     box.querySelector(".lineSum").textContent =
-      (area
-        ? l.qty + " sq ft · "
-        : s.unit === "running foot"
-          ? l.qty + " ft · "
-          : "") +
+      (l.durationMinutes != null
+        ? durationText(l.durationMinutes) + " · "
+        : area
+          ? l.qty + " sq ft · "
+          : s.unit === "running foot"
+            ? l.qty + " ft · "
+            : "") +
       "Total bill " +
       money(round(l.qty * l.rate));
   });
@@ -1442,7 +1507,7 @@ function checkout() {
     labelFor(c),
     `<p class="intro">${quote ? "Send an estimate. Approval creates the order." : quick ? "Hand over items now. For later pickup, use New order." : c.serviceJob ? "Start with a service. Add materials if needed, then schedule pickup." : "Choose products, sheets or services for later pickup."}</p>
  <form id="cart"><div class="picker">${chooseCustomer()}
- ${c.quoteId ? "" : `<div class="row"><b>Choose items</b>${limited ? "" : btn("New item", "quickItem", "plus", "link")}</div><div class="fields" id="itemFilters">${itemFilters()}</div><input type="search" id="productSearch" placeholder="Find a service or product" aria-label="Find a service or product"><div id="products">${productList()}</div>`}
+ ${c.quoteId ? "" : `<div class="row">${orderModes(c.mode)}${limited ? "" : btn("New item", "quickItem", "plus", "link")}</div><div class="fields" id="itemFilters">${itemFilters()}</div><input type="search" id="productSearch" placeholder="Find a service or product" aria-label="Find a service or product"><div id="products">${productList()}</div>`}
  </div><div class="basket"><div class="row"><h2>${quick ? "Sale" : quote ? "Estimate" : "Job"} · ${c.lines.length} items</h2><b id="bill"></b></div>
  <div id="lines">${c.lines.map(lineEditor).join("") || '<p class="emptyCart">Choose an item to add it here. You can change quantity and details before saving.</p>'}</div>
  <div class="fields">${quick ? "" : date("due", quote ? "Valid until" : "Pickup date", c.due)}${limited ? "" : field("discount", "Discount", c.discount, "number", c.quoteId ? "readonly" : "")}${optional("notes", "Short note", c.notes)}</div>
@@ -1486,6 +1551,7 @@ function checkout() {
       if (e.target.name !== "itemProductType")
         c.subcategory = e.target.name === "itemChild" ? e.target.value : "";
       c.productType = e.target.name === "itemProductType" ? e.target.value : "";
+      $(".sourceTabs").outerHTML = orderModes(c.mode);
       $("#itemFilters").innerHTML = itemFilters();
       updateFilters();
       f.elements[e.target.name].focus({ preventScroll: true });
@@ -1641,12 +1707,12 @@ function review() {
 }
 Object.assign(actions, {
   cutting: () => actions.newOrder("Order", true),
-  newOrder: (kind = "Order", serviceJob = false) => {
+  newOrder: (kind = "Order", serviceJob = false, mode = "all") => {
     if (limited) data.customers = data.customers.filter((c) => c.id > 0);
     cart = {
       kind,
       serviceJob,
-      mode: serviceJob ? "service" : "all",
+      mode: serviceJob ? "service" : mode,
       named: kind === "Order",
       customer: 0,
       lines: [],
@@ -1680,7 +1746,10 @@ Object.assign(actions, {
     cart.lines.push({
       item: s.id,
       details: s.type === "Service" ? s.serviceDetails || "" : "",
-      qty: 1,
+      qty: s.type === "Service" ? s.defaultQty || 1 : 1,
+      ...(s.type === "Service" && s.unit === "hour"
+        ? { durationMinutes: s.defaultMinutes || 60 }
+        : {}),
       rate: cut ? s.areaRate || 0 : s.rate,
       cut,
       count: 1,
@@ -1705,7 +1774,11 @@ Object.assign(actions, {
         checkout();
         actions.add(data.stock.at(-1).id);
       },
-      cart.mode === "service" && cart.serviceJob ? "Service" : undefined,
+      cart.mode === "service"
+        ? "Service"
+        : ["full", "cut"].includes(cart.mode)
+          ? "Material"
+          : undefined,
     );
     returnTo = checkout;
   },
@@ -1758,8 +1831,10 @@ const lineTable = (o) =>
     ["Item & details", "Quantity", "Rate", "Total"],
     o.lines.map((l) => [
       esc(l.name) + "<small>" + lineInfo(l) + "</small>",
-      l.qty + " " + esc(l.unit),
-      money(l.rate),
+      l.durationMinutes != null
+        ? durationText(l.durationMinutes)
+        : l.qty + " " + esc(l.unit),
+      money(l.rate) + (l.durationMinutes != null ? " / hour" : ""),
       money(round(l.qty * l.rate)),
     ]),
   );
@@ -2092,7 +2167,9 @@ Object.assign(pages, {
   "Counter sale": [
     "shopping-cart",
     () =>
-      "<p>Use Start sale for immediate handover and New order for pickup.</p>" +
+      '<div class="workIntro"><p>Immediate handover. Use New order for pickup.</p>' +
+      btn("Sell products", "productSale", "package", "primary") +
+      "</div>" +
       '<br><section class="card list">' +
       head("Today’s completed sales") +
       ordersTable(
@@ -2229,70 +2306,90 @@ actions.job = (id) => {
 pages.Inventory = [
   "warehouse",
   () =>
-    list(
-      "Stock on hand",
-      btn("Add item", "item", "plus") +
-        btn("Restock", "receive", "package-plus"),
-      [
-        "Item / category",
-        "Cost",
-        "Sq ft rate",
-        "Full / unit rate",
-        "Received",
-        "Sold / committed",
-        "Available",
-        "Status",
-        "",
-      ],
-      data.stock
-        .filter(
-          (s) =>
-            s.type !== "Service" &&
-            match(
-              s.name,
-              s.sku,
-              s.category,
-              s.productType,
-              s.unit,
-              s.thickness,
-              s.grade,
-              s.finish,
-              s.colour,
-            ),
+    limited
+      ? list(
+          "Stock availability",
+          "",
+          ["Item", "Type", "Available", "Rate", ""],
+          data.stock
+            .filter(
+              (s) =>
+                s.type !== "Service" &&
+                !s.archived &&
+                match(s.name, s.sku, s.category),
+            )
+            .map((s) => [
+              esc(s.name) + "<small>" + esc(s.sku) + "</small>",
+              esc(s.category || s.type),
+              s.available + " " + esc(s.unit),
+              money(s.rate),
+              btn("Order", "useGoods:" + s.id, "plus", "link"),
+            ]),
         )
-        .map((s) => [
-          esc(s.name) +
-            "<small>" +
-            esc(s.category) +
-            " " +
-            esc(s.unit) +
-            "</small>",
-          money(s.cost),
-          s.areaRate ? money(s.areaRate) : "—",
-          money(s.rate),
-          s.qty,
-          Math.round((s.qty - available(data, s)) * 10000) / 10000,
-          available(data, s) + " " + esc(s.unit),
-          available(data, s) <= s.min ? "Low stock" : "In stock",
-          btn("Edit", "item:" + s.id, "", "link") +
-            (s.archived
-              ? "Archived"
-              : btn("Restock", "receive:" + s.id, "", "link")),
-        ]),
-    ) +
-    '<section class="card list">' +
-    head("Purchase history", btn("Add supplier", "supplier", "plus")) +
-    table(
-      ["Date", "Supplier", "Item", "Qty", "Total"],
-      data.purchases.map((p) => [
-        fmt(p.date),
-        name("suppliers", p.supplier),
-        name("stock", p.item),
-        p.qty,
-        money(p.cost * p.qty),
-      ]),
-    ) +
-    "</section>",
+      : list(
+          "Stock on hand",
+          btn("Add item", "item", "plus") +
+            btn("Restock", "receive", "package-plus"),
+          [
+            "Item / category",
+            "Cost",
+            "Sq ft rate",
+            "Full / unit rate",
+            "Received",
+            "Sold / committed",
+            "Available",
+            "Status",
+            "",
+          ],
+          data.stock
+            .filter(
+              (s) =>
+                s.type !== "Service" &&
+                match(
+                  s.name,
+                  s.sku,
+                  s.category,
+                  s.productType,
+                  s.unit,
+                  s.thickness,
+                  s.grade,
+                  s.finish,
+                  s.colour,
+                ),
+            )
+            .map((s) => [
+              esc(s.name) +
+                "<small>" +
+                esc(s.category) +
+                " " +
+                esc(s.unit) +
+                "</small>",
+              money(s.cost),
+              s.areaRate ? money(s.areaRate) : "—",
+              money(s.rate),
+              s.qty,
+              Math.round((s.qty - available(data, s)) * 10000) / 10000,
+              available(data, s) + " " + esc(s.unit),
+              available(data, s) <= s.min ? "Low stock" : "In stock",
+              btn("Edit", "item:" + s.id, "", "link") +
+                (s.archived
+                  ? "Archived"
+                  : btn("Restock", "receive:" + s.id, "", "link")),
+            ]),
+        ) +
+        '<section class="card list">' +
+        head("Purchase history", btn("Add supplier", "supplier", "plus")) +
+        table(
+          ["Date", "Supplier", "Item", "Qty", "Total"],
+          data.purchases.map((p) => [
+            fmt(p.date),
+            name("suppliers", p.supplier),
+            name("stock", p.item),
+            p.qty,
+            money(p.cost * p.qty),
+          ]),
+        ) +
+        "</section>",
 ];
 actions.supplier = () =>
   record("suppliers", null, "Add supplier", () =>
@@ -3038,7 +3135,14 @@ actions.shareOrder = (id) => {
   if (!person) return fail("The linked customer is missing.");
   const short = o.lines
     .slice(0, 4)
-    .map((l) => l.name + " × " + l.qty + " " + l.unit);
+    .map(
+      (l) =>
+        l.name +
+        " × " +
+        (l.durationMinutes != null
+          ? durationText(l.durationMinutes)
+          : l.qty + " " + l.unit),
+    );
   if (o.lines.length > 4)
     short.push("+" + (o.lines.length - 4) + " more items");
   const invoice = [
@@ -3522,3 +3626,129 @@ actions.previewBackup = async (id, file) => {
     fail(e.message);
   }
 };
+import { durationText } from "./model.js";
+const serviceRecords = () =>
+  data.stock.filter((s) => s.type === "Service" && !s.archived);
+const orderModes = (m = "all") =>
+  '<div class="sourceTabs" role="group" aria-label="Item group">' +
+  [
+    ["all", "All"],
+    ["goods", "Products"],
+    ["service", "Services"],
+  ]
+    .map(
+      ([id, title]) =>
+        '<button type="button" aria-pressed="' +
+        (id === (m === "service" || m === "all" ? m : "goods")) +
+        '" data-action="source:' +
+        id +
+        '">' +
+        title +
+        "</button>",
+    )
+    .join("") +
+  "</div>";
+actions.source = (mode) => {
+  const control = $("[name=itemMode]");
+  control.value = mode;
+  control.dispatchEvent(new Event("change", { bubbles: true }));
+};
+actions.productSale = () => actions.newOrder("Sale", false, "goods");
+actions.useGoods = (id) => {
+  actions.newOrder("Order", false, "goods");
+  actions.add(id);
+};
+actions.preset = (id) => {
+  const source = id ? find("stock", id) : null;
+  const preset = source
+    ? { ...source, sku: "", name: "" }
+    : { category: "Modification", unit: "hour", defaultMinutes: 60 };
+  actions.item(null, null, "Service", false, preset);
+};
+actions.usePreset = (id) => {
+  actions.cutting();
+  actions.add(id);
+};
+pages.Services = [
+  "wrench",
+  () => {
+    const rows = serviceRecords();
+    const archived = data.stock.filter(
+      (s) => s.type === "Service" && s.archived,
+    );
+    return (
+      '<div class="workIntro"><div><h2>Service presets</h2><p>' +
+      (limited
+        ? "Choose a saved rate to start a job."
+        : "Save a rate, duration and job instructions for each repeat service. Copy a preset for another variation.") +
+      '</p></div><div class="tools">' +
+      (limited
+        ? ""
+        : btn("New service", "newService", "plus") +
+          btn("New preset", "preset", "timer", "primary")) +
+      "</div></div>" +
+      list(
+        rows.length + " active services",
+        "",
+        ["Service / operation", "Default charge", "Instructions", ""],
+        rows
+          .filter((s) =>
+            match(
+              s.name,
+              s.sku,
+              s.category,
+              s.subcategory,
+              s.machine,
+              s.serviceDetails,
+            ),
+          )
+          .map((s) => [
+            "<b>" +
+              esc(s.name) +
+              "</b><small>" +
+              [s.category, s.subcategory, s.sku]
+                .filter(Boolean)
+                .map(esc)
+                .join(" · ") +
+              "</small>",
+            "<b>" +
+              money(s.rate) +
+              " / " +
+              esc(s.unit) +
+              "</b><small>" +
+              (s.unit === "hour"
+                ? durationText(s.defaultMinutes || 60) +
+                  " · " +
+                  money(round((s.rate * (s.defaultMinutes || 60)) / 60))
+                : esc(s.defaultQty || 1) + " " + esc(s.unit)) +
+              "</small>",
+            esc(s.serviceDetails || "—") +
+              "<small>" +
+              esc(s.machine) +
+              "</small>",
+            '<div class="tools">' +
+              btn("Use", "usePreset:" + s.id, "plus", "link") +
+              (limited
+                ? ""
+                : btn("Edit", "item:" + s.id, "", "link") +
+                  btn("Copy", "preset:" + s.id, "", "link") +
+                  btn("Archive", "archive:" + s.id, "", "link")) +
+              "</div>",
+          ]),
+      ) +
+      (!limited && archived.length
+        ? '<details class="card dailyPanel"><summary>Archived services (' +
+          archived.length +
+          ")</summary>" +
+          table(
+            ["Service", ""],
+            archived.map((s) => [
+              esc(s.name),
+              btn("Restore", "archive:" + s.id),
+            ]),
+          ) +
+          "</details>"
+        : "")
+    );
+  },
+];

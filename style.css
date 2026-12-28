@@ -2039,3 +2039,89 @@ dialog .backupBox {
 .dailyPanel .scroll {
   margin-top: 12px;
 }
+
+.sourceTabs {
+  display: inline-flex;
+  border: 1px solid #dbe2ee;
+  background: #eff3fa;
+  border-radius: 9px;
+  padding: 3px;
+  gap: 2px;
+}
+.sourceTabs button {
+  border: 0;
+  box-shadow: none;
+  background: none;
+  color: #425570;
+  padding: 6px 10px;
+  min-height: 30px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.sourceTabs button[aria-pressed="true"] {
+  background: white;
+  box-shadow: 0 1px 4px #11337520;
+  color: #143cd2;
+}
+.workIntro {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.workIntro p {
+  margin: 6px 0 0;
+  max-width: 70ch;
+  line-height: 1.6;
+}
+.workIntro .tools {
+  flex-wrap: wrap;
+}
+@media (max-width: 1060px) {
+  .sourceTabs button {
+    padding: 5px 7px;
+    font-size: 12px;
+  }
+  .sourceTabs + .link {
+    padding: 6px 1px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 420px) {
+  .sourceTabs button {
+    padding: 4px 5px;
+  }
+  .sourceTabs + .link svg {
+    display: none;
+  }
+}
+
+aside nav button {
+  min-height: 35px;
+  padding: 8px 12px;
+  margin: 1px 0;
+}
+aside nav small {
+  margin: 12px 12px 5px;
+}
+aside nav {
+  scrollbar-width: thin;
+  scrollbar-color: #52637f transparent;
+}
+aside .workspace {
+  margin-bottom: 4px;
+}
+@media (min-width: 900px) and (max-height: 840px) {
+  aside .workspace {
+    padding-block: 7px;
+  }
+  aside nav button {
+    min-height: 31px;
+    padding: 6px 12px;
+  }
+  aside nav small {
+    margin-block: 7px 3px;
+  }
+}

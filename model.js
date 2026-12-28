@@ -18,7 +18,11 @@ export const statuses = [
 export const round = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 export const sum = (rows, fn) => round(rows.reduce((v, r) => v + fn(r), 0));
 export const total = (o) =>
-  round(sum(o.lines, (l) => l.qty * l.rate) - o.discount);
+  round(
+    sum(o.lines, (l) =>
+      l.durationMinutes != null ? round(l.qty * l.rate) : l.qty * l.rate,
+    ) - o.discount,
+  );
 export const payrollCost = (p) => round(p.salary + p.bonus - p.deduction);
 export const net = (p) => round(p.salary + p.bonus - p.deduction - p.advance);
 export const paid = (o) => sum(o.payments.filter(confirmed), (p) => p.amount);
@@ -225,12 +229,32 @@ export function catalogItems(d) {
     );
   return [...extra, ...d.stock].filter((s) => !s.archived);
 }
+export const durationText = (mins) =>
+  [
+    Math.floor(mins / 60) ? Math.floor(mins / 60) + " h" : "",
+    mins % 60 ? (mins % 60) + " min" : "",
+  ]
+    .filter(Boolean)
+    .join(" ") || "0 min";
 export function priceLine(s, l, limited = false) {
   assertInput(s, "Choose an item from the catalog.");
   const cut = s.unit === "sheet" && l.cut === true;
   const area = cut || (s.unit === "sq ft" && !!l.dimensions);
   const linear = s.unit === "running foot" && l.length != null;
-  const count = area || linear ? l.count : l.qty;
+  const timed =
+    s.type === "Service" && s.unit === "hour" && l.durationMinutes != null;
+  if (timed)
+    assertInput(
+      Number.isInteger(l.durationMinutes) &&
+        l.durationMinutes > 0 &&
+        l.durationMinutes <= 999999,
+      "Enter whole minutes greater than zero.",
+    );
+  const count = timed
+    ? l.durationMinutes / 60
+    : area || linear
+      ? l.count
+      : l.qty;
   assertInput(
     valid(count) && count > 0,
     "Enter a positive quantity for " + s.name + ".",
@@ -286,6 +310,8 @@ export function priceLine(s, l, limited = false) {
     item: s.id,
     type: s.type,
     unit: area ? "sq ft" : s.unit,
+    ...(timed ? { durationMinutes: l.durationMinutes } : {}),
+    ...(s.type === "Service" && s.machine ? { machine: s.machine } : {}),
     qty,
     rate,
     cost: external ? 0 : s.cost,
@@ -822,6 +848,22 @@ export function validateCatalog(old, d) {
     );
     if (s.type === "Service") {
       assertInput(!s.qty && !s.min, "Service jobs do not hold stock.");
+      if (s.defaultMinutes != null)
+        assertInput(
+          s.unit === "hour" &&
+            Number.isInteger(s.defaultMinutes) &&
+            s.defaultMinutes > 0 &&
+            s.defaultMinutes <= 999999,
+          "Enter a valid default duration in minutes.",
+        );
+      if (s.defaultQty != null)
+        assertInput(
+          valid(s.defaultQty) &&
+            s.defaultQty > 0 &&
+            (!["piece", "job"].includes(s.unit) ||
+              Number.isInteger(s.defaultQty)),
+          "Enter a positive default quantity. Use whole numbers for pieces or jobs.",
+        );
       if (!prev || s.rate !== prev.rate)
         assertInput(s.rate > 0, "Enter a positive standard service rate.");
     } else {
