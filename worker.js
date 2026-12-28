@@ -1,6 +1,6 @@
 // Cache only the application shell. Account data belongs to the scoped IndexedDB journal.
 const prefix = "workshopFlow-shell-";
-const version = prefix + "1";
+const version = prefix + "3";
 const files = [
   "/",
   "/app.js",
@@ -9,6 +9,7 @@ const files = [
   "/journal.js",
   "/offline.js",
   "/backup.js",
+  "/operations.js",
   "/icons.js",
   "/gsap.js",
   "/style.css",

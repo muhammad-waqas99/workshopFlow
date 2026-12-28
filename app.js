@@ -182,6 +182,10 @@ function auth(register = false) {
       quoteTab = "Pending";
       from = to = null;
       reportType = "Sales";
+      ledgerAccount = "all";
+      ledgerMode = "customer";
+      ledgerStart = ledgerEnd = "";
+      stockFilter = "active";
       page = "Dashboard";
       render();
     } catch (e) {
@@ -1013,7 +1017,13 @@ Object.assign(actions, {
             "",
             sheet ? "Sheet type" : "Product type",
           ) +
-          num("qty", "Total received", x.qty) +
+          num("qty", "Total received", x.qty).replace(
+            'step=".01"',
+            'step=".0001"',
+          ) +
+          (id && s.type !== "Service"
+            ? optional("countReason", "Quantity correction reason")
+            : "") +
           num("min", "Low stock threshold", x.min) +
           (sheet
             ? num("width", "Sheet width (ft)", x.width ?? 4) +
@@ -1118,6 +1128,17 @@ Object.assign(actions, {
           )
             delete updated.defaultQty;
           if (service) updated.qty = updated.min = 0;
+          if (id && s.type !== "Service" && !service && updated.qty !== s.qty) {
+            const corrected = updated.qty;
+            updated.qty = s.qty;
+            correctStock(
+              d,
+              updated,
+              Math.round((available(d, s) + corrected - s.qty) * 1e4) / 1e4,
+              v.countReason,
+            );
+          }
+          delete updated.countReason;
           if (id) d.stock[d.stock.findIndex((r) => r.id === +id)] = updated;
           else d.stock.push(updated);
         },
@@ -1960,7 +1981,7 @@ Object.assign(actions, {
       c.name,
       `<div class="statement"><p>${esc(data.name)} · Customer statement · ${fmt(day())}</p><p>${esc(c.phone)} · Opening ${money(c.opening)}</p>
  <div class="summary"><span>Sales<b>${money(sum(live, total))}</b></span><span>Received<b>${money(receipts)}</b></span><span>Outstanding<b>${money(balance(c))}</b></span></div>
- <div class="tools">${btn("Edit customer", "editAccount:" + id, "pencil")}${balance(c) > 0 ? btn("Receive payment", "recover:" + id, "banknote") : ""}${btn("Print / Save PDF", "print", "printer")}</div>
+ <div class="tools">${btn("Open ledger", "ledgerAccount:" + id, "book-open-text")}${btn("Edit customer", "editAccount:" + id, "pencil")}${balance(c) > 0 ? btn("Receive payment", "recover:" + id, "banknote") : ""}${btn("Print / Save PDF", "print", "printer")}</div>
  ${
    (c.recoveries || []).length
      ? table(
@@ -2296,7 +2317,11 @@ actions.job = (id) => {
       Object.assign(
         d.orders.find((x) => x.id === +id),
         v,
-        { staff: +v.staff, updatedOn: day() },
+        {
+          staff: +v.staff,
+          updatedOn: day(),
+          ...(v.status === "Cancelled" ? { cancelledOn: day() } : {}),
+        },
       );
     },
     again,
@@ -2326,7 +2351,8 @@ pages.Inventory = [
               btn("Order", "useGoods:" + s.id, "plus", "link"),
             ]),
         )
-      : list(
+      : stockHeader() +
+        list(
           "Stock on hand",
           btn("Add item", "item", "plus") +
             btn("Restock", "receive", "package-plus"),
@@ -2344,7 +2370,7 @@ pages.Inventory = [
           data.stock
             .filter(
               (s) =>
-                s.type !== "Service" &&
+                stockVisible(s) &&
                 match(
                   s.name,
                   s.sku,
@@ -2358,8 +2384,10 @@ pages.Inventory = [
                 ),
             )
             .map((s) => [
-              esc(s.name) +
+              btn(esc(s.name), "stockCard:" + s.id, "", "link") +
                 "<small>" +
+                esc(s.sku || "") +
+                " " +
                 esc(s.category) +
                 " " +
                 esc(s.unit) +
@@ -2373,8 +2401,9 @@ pages.Inventory = [
               available(data, s) <= s.min ? "Low stock" : "In stock",
               btn("Edit", "item:" + s.id, "", "link") +
                 (s.archived
-                  ? "Archived"
-                  : btn("Restock", "receive:" + s.id, "", "link")),
+                  ? btn("Restore", "archive:" + s.id, "", "link")
+                  : btn("Restock", "receive:" + s.id, "", "link")) +
+                btn("History", "stockCard:" + s.id, "", "link"),
             ]),
         ) +
         '<section class="card list">' +
@@ -2396,6 +2425,9 @@ actions.supplier = () =>
     field("phone", "Phone", "", "tel", "optional"),
   );
 actions.receive = (initial) => {
+  if (!data.stock.some((s) => s.type !== "Service" && !s.archived))
+    return fail("Add a product or material before receiving stock.");
+  const back = modal.open && initial ? () => actions.stockCard(initial) : null;
   edit(
     "Receive stock",
     date() +
@@ -2413,18 +2445,25 @@ actions.receive = (initial) => {
     (d, v) => {
       const s = d.stock.find((s) => s.id === +v.item);
       check(
-        s && v.qty > 0,
-        "Select a stock item and enter a positive quantity.",
+        s &&
+          !s.archived &&
+          s.type !== "Service" &&
+          v.qty > 0 &&
+          (s.unit !== "piece" || Number.isInteger(v.qty)),
+        "Select an active item and enter a positive quantity. Use whole pieces.",
       );
       const current = available(d, s);
       s.cost = round((current * s.cost + v.qty * v.cost) / (current + v.qty));
-      s.qty = round(s.qty + v.qty);
+      s.qty = Math.round((s.qty + v.qty) * 1e4) / 1e4;
       s.rate = v.rate;
       if (s.unit === "sheet") s.areaRate = v.areaRate;
       s.updatedOn = day();
       d.purchases.unshift({ ...v, id: next(d.purchases) });
     },
+    back,
+    "Receive stock",
   );
+  if (back) returnTo = back;
   const chooser = $("[name=item]");
   function showRates() {
     const s = find("stock", chooser.value);
@@ -3073,7 +3112,8 @@ actions.download = () => {
   a.href = URL.createObjectURL(
     new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }),
   );
-  a.download = reportType + ".csv";
+  a.download =
+    (page === "Ledger" ? "Ledger-" + ledgerMode : reportType) + ".csv";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 500);
 };
@@ -3927,3 +3967,246 @@ function payrollStrip() {
     ],
   ]);
 }
+import { correctStock, movements, ledgerRows } from "./operations.js";
+let stockFilter = "active";
+function stockHeader() {
+  const stock = data.stock.filter((s) => s.type !== "Service" && !s.archived);
+  const low = stock.filter((s) => available(data, s) <= s.min);
+  const value = sum(stock, (s) => available(data, s) * s.cost);
+  return (
+    totalsStrip([
+      ["Active items", stock.length],
+      ["Low stock", low.length],
+      ["Out of stock", stock.filter((s) => available(data, s) <= 0).length],
+      ["Available stock cost", money(value)],
+    ]) +
+    '<div class="workIntro"><div class="tabs">' +
+    [
+      ["active", "Active"],
+      ["low", "Low stock"],
+      ["archived", "Archived"],
+    ]
+      .map(([k, title]) =>
+        btn(title, "stockFilter:" + k, "", k === stockFilter ? "on" : ""),
+      )
+      .join("") +
+    '</div><div class="tools">' +
+    btn("New sheet", "newSheet", "layers") +
+    btn("New product", "newProduct", "package") +
+    btn("Sell products", "productSale", "shopping-cart", "primary") +
+    "</div></div>"
+  );
+}
+actions.stockFilter = (value) => {
+  stockFilter = value;
+  search = "";
+  render();
+};
+function stockVisible(s) {
+  if (s.type === "Service") return false;
+  if (stockFilter === "archived") return !!s.archived;
+  return !s.archived && (stockFilter !== "low" || available(data, s) <= s.min);
+}
+actions.stockCard = (id) => {
+  const item = find("stock", id);
+  const history = movements(data, item).reverse();
+  show(
+    item.name,
+    '<div class="backupBox">' +
+      head(
+        "Stock movements",
+        badge(available(data, item) + " " + item.unit + " available"),
+      ) +
+      "<p>" +
+      esc(
+        [item.sku, item.category, item.subcategory, item.productType]
+          .filter(Boolean)
+          .join(" · "),
+      ) +
+      " · Low at " +
+      item.min +
+      " " +
+      esc(item.unit) +
+      ". Orders commit stock immediately. Earlier balances use recorded dates.</p>" +
+      '<div class="tools">' +
+      (item.archived
+        ? btn("Restore", "archive:" + id)
+        : btn("Restock", "receive:" + id, "package-plus", "primary") +
+          btn("Adjust count", "adjust:" + id, "clipboard-check") +
+          btn("Edit item", "item:" + id, "pencil") +
+          btn("Archive", "archive:" + id)) +
+      "</div>" +
+      table(
+        ["Date", "Movement", "Detail", "Change", "Balance"],
+        history.map((r) => [
+          fmt(r.date),
+          r.order
+            ? btn(esc(r.source), "stockOrder:" + id + ":" + r.order, "", "link")
+            : esc(r.source),
+          esc(r.detail),
+          r.quantity > 0 ? "+" + r.quantity : r.quantity,
+          r.balance,
+        ]),
+      ) +
+      "</div>",
+  );
+};
+actions.stockOrder = (id, order) =>
+  actions.order(order, () => actions.stockCard(id));
+actions.adjust = (id) => {
+  const item = find("stock", id);
+  const back = () => actions.stockCard(id);
+  edit(
+    "Adjust available stock",
+    '<p class="wide">' +
+      esc(item.name) +
+      " · " +
+      available(data, item) +
+      " " +
+      esc(item.unit) +
+      " currently available after orders</p>" +
+      num(
+        "count",
+        "Counted available (" + esc(item.unit) + ")",
+        available(data, item),
+      ).replace('step=".01"', 'step=".0001"') +
+      field("reason", "Reason"),
+    (d, v) =>
+      correctStock(
+        d,
+        d.stock.find((s) => s.id === +id),
+        v.count,
+        v.reason,
+      ),
+    back,
+    "Post adjustment",
+  );
+  returnTo = back;
+};
+let ledgerAccount = "all",
+  ledgerMode = "customer",
+  ledgerStart = "",
+  ledgerEnd = "";
+actions.ledgerMode = (mode) => {
+  ledgerMode = mode;
+  render();
+};
+actions.ledgerAccount = (id) => {
+  ledgerAccount = String(id);
+  ledgerMode = "customer";
+  modal.close();
+  actions.page("Ledger");
+};
+actions.resetLedger = () => {
+  ledgerAccount = "all";
+  ledgerStart = ledgerEnd = "";
+  render();
+};
+function ledgerPanel() {
+  const cash = ledgerMode === "cash";
+  const start = ledgerStart || day(-29),
+    end = ledgerEnd || day();
+  if (
+    !["0", "all"].includes(ledgerAccount) &&
+    !find("customers", ledgerAccount)
+  )
+    ledgerAccount = "all";
+  const customerId = !cash && +ledgerAccount > 0 ? +ledgerAccount : 0;
+  const row = ledgerRows(data, {
+    mode: ledgerMode,
+    account: ledgerAccount,
+    from: start,
+    to: end,
+  });
+  const selected = customerId ? find("customers", customerId) : null;
+  return (
+    '<section class="card ledgerPanel"><div class="workIntro"><div class="tabs">' +
+    btn("Customer ledger", "ledgerMode:customer", "", cash ? "" : "on") +
+    btn("Money in & out", "ledgerMode:cash", "", cash ? "on" : "") +
+    '</div><div class="tools">' +
+    btn("Download CSV", "download", "download") +
+    btn("Print / PDF", "print", "printer") +
+    "</div></div>" +
+    '<div class="tools ledgerFilters">' +
+    (cash
+      ? ""
+      : options(
+          "ledgerAccount",
+          "Customer",
+          [
+            ["all", "All customers"],
+            ["0", "Walk-ins"],
+            ...data.customers.map((c) => [c.id, c.name + " · #" + c.id]),
+          ],
+          ledgerAccount,
+        )) +
+    date("ledgerStart", "From", start) +
+    date("ledgerEnd", "Through", end) +
+    btn("Reset", "resetLedger", "rotate-ccw", "link") +
+    "</div>" +
+    "<p>" +
+    (cash
+      ? "Confirmed customer receipts less recorded expenses, staff advances and salary payments. Purchases have no confirmed payment field and are excluded."
+      : "Invoices increase receivables. Confirmed payments reduce them. Opening includes previous activity and undated opening balances.") +
+    "</p>" +
+    (selected
+      ? '<div class="workIntro">' +
+        head(esc(selected.name)) +
+        '<div class="tools">' +
+        btn("Statement", "account:" + selected.id, "user") +
+        (balance(selected) > 0
+          ? btn("Receive payment", "recover:" + selected.id, "plus", "primary")
+          : "") +
+        "</div></div>"
+      : "") +
+    totalsStrip([
+      [cash ? "Prior net flow" : "Opening", money(row.opening)],
+      [cash ? "Money in" : "Invoiced / debits", money(row.plus)],
+      [cash ? "Money out" : "Received", money(row.minus)],
+      [cash ? "Cumulative net" : "Outstanding", money(row.balance)],
+    ]) +
+    table(
+      [
+        "Date",
+        "Record",
+        cash ? "Party / category" : "Customer",
+        "Method",
+        cash ? "In" : "Debit",
+        cash ? "Out" : "Credit",
+        cash ? "Net" : "Balance",
+      ],
+      row.rows.map((r) => [
+        fmt(r.date),
+        r.order
+          ? btn(esc(r.source), "order:" + r.order, "", "link")
+          : r.employee
+            ? btn(esc(r.source), "employeeLedger:" + r.employee, "", "link")
+            : esc(r.source),
+        r.account
+          ? btn(esc(r.party), "account:" + r.account, "", "link")
+          : esc(r.party),
+        esc(r.method || "—"),
+        r.amount > 0 ? money(r.amount) : "—",
+        r.amount < 0 ? money(-r.amount) : "—",
+        money(r.balance),
+      ]),
+    ) +
+    "</section>"
+  );
+}
+pages.Ledger = ["book-open-text", ledgerPanel];
+document.addEventListener("change", (e) => {
+  if (page !== "Ledger" || !e.target.closest(".ledgerFilters")) return;
+  const from = $("[name=ledgerStart]").value,
+    to = $("[name=ledgerEnd]").value;
+  if (!from || !to || from > to) {
+    render();
+    fail("Choose valid start and end dates.");
+    return;
+  }
+  ledgerStart = from;
+  ledgerEnd = to;
+  if ($("[name=ledgerAccount]"))
+    ledgerAccount = $("[name=ledgerAccount]").value;
+  render();
+});

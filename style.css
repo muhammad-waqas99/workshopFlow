@@ -2206,3 +2206,48 @@ textarea[name="memo"] {
     font-size: 16px;
   }
 }
+.ledgerFilters {
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+.ledgerFilters label {
+  flex: 1;
+  min-width: 125px;
+  max-width: 100%;
+}
+.ledgerFilters label:first-child {
+  flex: 1.7;
+}
+.ledgerPanel p {
+  margin: 16px 0;
+  line-height: 1.6;
+}
+.ledgerPanel .scroll {
+  max-height: 58vh;
+}
+.ledgerPanel thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.ledgerPanel td:nth-last-child(-n + 3),
+.ledgerPanel th:nth-last-child(-n + 3) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+@media print {
+  .ledgerPanel .scroll {
+    max-height: none;
+    overflow: visible;
+  }
+  .ledgerPanel button.link {
+    display: inline !important;
+    color: black !important;
+    background: none;
+    padding: 0;
+  }
+  .ledgerPanel .tabs,
+  .ledgerPanel .tools button {
+    display: none;
+  }
+}

@@ -234,6 +234,7 @@ const files = {
   "/offline.js": "offline.js",
   "/journal.js": "journal.js",
   "/backup.js": "backup.js",
+  "/operations.js": "operations.js",
   "/sharing.js": "sharing.js",
   "/style.css": "style.css",
   "/icons.js": "node_modules/lucide/dist/umd/lucide.min.js",

@@ -825,6 +825,30 @@ export function validateCatalog(old, d) {
       units.includes(s.unit) || prev?.unit === s.unit,
       "Choose a catalog billing unit.",
     );
+    const corrections = s.adjustments || [],
+      past = prev?.adjustments || [];
+    assertInput(
+      Array.isArray(corrections) &&
+        JSON.stringify(corrections.slice(0, past.length)) ===
+          JSON.stringify(past),
+      "Keep previous stock adjustments.",
+    );
+    if (corrections.length > past.length) {
+      const move = corrections.at(-1);
+      assertInput(
+        prev &&
+          s.type !== "Service" &&
+          corrections.length === past.length + 1 &&
+          move.reason?.trim() &&
+          move.before === available(old, prev) &&
+          move.count === available(d, s) &&
+          Math.round((s.qty - prev.qty) * 10000) ===
+            Math.round(move.quantity * 10000) &&
+          move.count >= 0 &&
+          (s.unit !== "piece" || Number.isInteger(move.count)),
+        "Check adjustment quantity and reason.",
+      );
+    }
     if (prev && (s.type !== prev.type || s.unit !== prev.unit)) {
       const used =
         [...old.orders, ...old.quotes].some((o) =>

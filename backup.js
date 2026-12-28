@@ -76,7 +76,12 @@ export function periodExport(data, start, end) {
       (s) => changed(s) || purchases.some((p) => +p.supplier === s.id),
     ),
     stock: data.stock
-      .filter((s) => items.has(s.id) || changed(s))
+      .filter(
+        (s) =>
+          items.has(s.id) ||
+          changed(s) ||
+          s.adjustments?.some((a) => inside(a.date)),
+      )
       .map((s) => ({
         ...s,
         availableNow: s.type === "Service" ? null : available(data, s),

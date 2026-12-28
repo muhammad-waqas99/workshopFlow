@@ -207,6 +207,135 @@ try {
   console.log(
     "Salary history, private recommendation follow-up, deductions, advance recovery, two payments and payslip passed.",
   );
+  await click("page:Inventory");
+  await click("newProduct");
+  await fill("name", "Test fitting");
+  await select("category", "Hardware");
+  await fill("rate", 230);
+  await fill("cost", 100);
+  await fill("qty", 10);
+  await fill("min", 3);
+  await done();
+  const product = (await state()).stock.at(-1);
+  await click("receive:" + product.id);
+  await fill("qty", 5);
+  await fill("cost", 160);
+  await done();
+  assert.equal((await state()).stock.at(-1).cost, 120);
+  await click("stockCard:" + product.id);
+  await act("adjust:" + product.id);
+  await fill("count", 12);
+  await fill("reason", "Test stock count");
+  await submit();
+  await p.waitForSelector(
+    'dialog[open] [data-action="adjust:' + product.id + '"]',
+  );
+  assert.match(await text(), /Test stock count/);
+  await close();
+  await click("productSale");
+  assert.equal(await field("itemMode").inputValue(), "goods");
+  assert.equal(await p.locator('#products [data-action="add:4"]').count(), 0);
+  await act("add:" + product.id);
+  await fill("qty", 2);
+  await submit();
+  await p.check("#confirmed");
+  await submit();
+  await p.waitForSelector("dialog[open] .statement");
+  await close();
+  const sale = (await state()).orders[0];
+  assert.equal(sale.kind, "Sale");
+  assert.equal(sale.payments[0].amount, 460);
+  await click("stockCard:" + product.id);
+  assert.match(await text(), /10 piece available/);
+  await capture("opsStock");
+  await close();
+  await click("page:Ledger");
+  await p.selectOption("[name=ledgerAccount]", "1");
+  assert.match(await p.innerText("#view"), new RegExp("Invoice #" + job.id));
+  await capture("opsLedger");
+  await click("ledgerMode:cash");
+  assert.match(await p.innerText("#view"), /Salary /);
+  assert.match(await p.innerText("#view"), new RegExp("Receipt #" + sale.id));
+  const csv = p.waitForEvent("download");
+  await click("download");
+  assert.match(readFileSync(await (await csv).path(), "utf8"), /Receipt/);
+  console.log(
+    "Product creation, weighted receipt, stock count, sale, movements, ledger and CSV passed.",
+  );
+  await click("page:Team");
+  await click("access:2");
+  const creds = {
+    email: "desk@example.invalid",
+    password: crypto.randomUUID(),
+  };
+  await fill("email", creds.email);
+  await fill("password", creds.password);
+  await done();
+  const secondary = await browser.newContext();
+  const operator = await (await api("login", creds, secondary.request)).json();
+  assert.equal(operator.role, "staff");
+  assert.equal(operator.data.staff.length, 0);
+  assert.equal(operator.data.stock.at(-1).available, 10);
+  assert.equal(operator.data.stock.at(-1).cost, undefined);
+  for (const path of ["backup", "restore", "payroll", "access", "save"])
+    assert.equal(
+      (
+        await api(
+          path,
+          { ...scoped(operator), action: "daily" },
+          secondary.request,
+        )
+      ).status(),
+      403,
+    );
+  const staffPage = await secondary.newPage();
+  await staffPage.goto(origin);
+  await staffPage.waitForSelector("nav");
+  assert.deepEqual(await staffPage.locator("nav button").allTextContents(), [
+    "Orders",
+    "Inventory",
+    "Services",
+  ]);
+  await staffPage.click('[data-action="page:Services"]');
+  await staffPage.click('[data-action="usePreset:' + service.id + '"]');
+  assert.equal(await staffPage.inputValue("[name=durationMinutes]"), "90");
+  assert.ok(await staffPage.isEditable("[name=durationMinutes]"));
+  assert.ok(!(await staffPage.isEditable("[name=rate]")));
+  await staffPage.fill("#buyerSearch", "Ahmed");
+  await staffPage.click('[data-action="choose:1"]');
+  await staffPage.click("dialog form button.primary");
+  await staffPage.click("dialog form button.primary");
+  await staffPage.waitForSelector("dialog .statement");
+  assert.equal((await state()).orders[0].lines[0].rate, 1500);
+  await staffPage.close();
+  await p.reload();
+  await p.waitForSelector(".metric");
+  await click("page:Team");
+  await click("access:2");
+  await act("revoke:2");
+  await closed();
+  assert.equal(await session(secondary.request), null);
+  await secondary.close();
+  console.log(
+    "Admin enabled, tested and revoked an isolated staff login. Redaction, permissions and hourly job passed.",
+  );
+  const finalState = await state();
+  await click("page:Backups");
+  await p.waitForSelector("#dailyStatus summary");
+  await p.click("#dailyStatus summary");
+  await p.click('#dailyStatus button[data-action^="previewBackup:"]');
+  await p.check("dialog[open] #restoreConfirm");
+  await act("confirmRestore");
+  await closed();
+  assert.deepEqual(await state(), opening);
+  await p.click('#backupList button[data-action^="previewBackup:"]');
+  await p.check("dialog[open] #restoreConfirm");
+  await act("confirmRestore");
+  await closed();
+  assert.deepEqual(await state(), finalState);
+  console.log(
+    "Daily restore and safety rollback preserved the full updated workshop.",
+  );
   assert.deepEqual(outbound, []);
   assert.deepEqual(errors, []);
 } catch (e) {
