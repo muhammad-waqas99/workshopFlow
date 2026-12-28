@@ -304,6 +304,7 @@ export function priceLine(s, l, limited = false) {
     details: text(l.details),
     notes: text(l.notes),
     category: s.category || "",
+    subcategory: s.subcategory || "",
     thickness: s.thickness || "",
     productType: s.productType || "",
     finish: s.finish || "",
@@ -368,6 +369,11 @@ export function createTicket(d, v, staffId = null) {
           !!staffId,
         ),
   );
+  if (v.serviceJob)
+    assertInput(
+      v.kind === "Order" && lines.some((line) => line.type === "Service"),
+      "Choose at least one service for this job.",
+    );
   let customer = v.customer || 0;
   if (v.newCustomer) {
     const name = text(v.newCustomer.name),
@@ -391,6 +397,7 @@ export function createTicket(d, v, staffId = null) {
     date,
     due: sale ? date : v.due,
     kind: v.kind,
+    ...(v.serviceJob ? { serviceJob: true } : {}),
     discount: staffId ? 0 : source.discount,
     lines,
     notes: text(v.notes),
@@ -671,10 +678,24 @@ export const sheetCategories = [
 export const labelKinds = {
   category: "Category",
   productType: "Product type",
+  subcategory: "Subcategory",
   operation: "Service type",
 };
 const labelKey = (s) => String(s).trim().replace(/\s+/g, " ").toLowerCase();
-export function labelsFor(d, kind) {
+export function labelsFor(d, kind, parent = "") {
+  if (kind === "subcategory")
+    return [
+      ...new Set(
+        [
+          ...(d.catalogLabels || [])
+            .filter((x) => x.kind === kind && x.parent === parent)
+            .map((x) => x.name),
+          ...d.stock
+            .filter((s) => s.category === parent)
+            .map((s) => s.subcategory),
+        ].filter(Boolean),
+      ),
+    ];
   const defaults =
     kind === "category"
       ? [...sheetCategories, "Hardware"]
@@ -695,7 +716,14 @@ export function labelsFor(d, kind) {
   ].filter(Boolean);
   return [...new Set(names)];
 }
-export function addLabel(d, kind, raw) {
+export function addLabel(d, kind, raw, parent = "") {
+  if (kind === "subcategory")
+    assertInput(
+      [...labelsFor(d, "category"), ...labelsFor(d, "operation")].includes(
+        parent,
+      ),
+      "Choose a parent category first.",
+    );
   assertInput(Object.hasOwn(labelKinds, kind), "Select the kind of label.");
   const name = String(raw || "")
     .trim()
@@ -707,10 +735,14 @@ export function addLabel(d, kind, raw) {
     "Enter a distinct label up to 70 characters.",
   );
   assertInput(
-    !labelsFor(d, kind).some((s) => labelKey(s) === labelKey(name)),
+    !labelsFor(d, kind, parent).some((s) => labelKey(s) === labelKey(name)),
     "That " + labelKinds[kind].toLowerCase() + " already exists.",
   );
-  (d.catalogLabels ??= []).push({ kind, name });
+  (d.catalogLabels ??= []).push({
+    kind,
+    name,
+    ...(kind === "subcategory" ? { parent } : {}),
+  });
   return name;
 }
 export function validateCatalog(old, d) {
@@ -724,7 +756,7 @@ export function validateCatalog(old, d) {
   );
   const reference = { stock: old.stock, catalogLabels: [...previous] };
   for (const row of labels.slice(previous.length))
-    addLabel(reference, row.kind, row.name);
+    addLabel(reference, row.kind, row.name, row.parent);
   assertInput(
     Array.isArray(d.stock) &&
       new Set(d.stock.map((s) => s.id)).size === d.stock.length,
@@ -808,6 +840,14 @@ export function validateCatalog(old, d) {
         "Received quantity cannot be less than existing use.",
       );
     }
+    if (s.subcategory)
+      assertInput(
+        s.category &&
+          labelsFor(reference, "subcategory", s.category).includes(
+            s.subcategory,
+          ),
+        "Choose a subcategory under the selected category.",
+      );
     if (s.productType && s.productType !== prev?.productType)
       assertInput(
         labelsFor(reference, "productType").includes(s.productType),

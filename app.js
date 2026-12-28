@@ -224,7 +224,9 @@ const customer = (o) =>
       ? esc(o.customerName)
       : name("customers", o.customer)
     : esc(o.walkInName || "Walk-in");
-const items = (o) => o.lines.map((l) => esc(l.name)).join(", ");
+const items = (o) =>
+  (o.serviceJob ? "Cutting & modification · " : "") +
+  o.lines.map((l) => esc(l.name)).join(", ");
 const badge = (s) =>
   `<span class="badge b${statuses.indexOf(s)}">${esc(s)}</span>`;
 const head = (title, action = "") =>
@@ -287,7 +289,7 @@ function render() {
  <nav>${entries.map(([k, [i]], j) => (["WORKSPACE", "", "", "", "MANAGEMENT", "", "", "", "BUSINESS"][j] ? `<small>${j === 0 ? "Workspace" : j === 4 ? "Management" : "Business"}</small>` : "") + btn(k, "page:" + k, i, k === page ? "selected" : "")).join("")}</nav>
  <div class="account"><span class="avatar">${limited ? "ST" : "AD"}</span><div><strong>${limited ? "Staff" : "Admin"}</strong><small>${esc(email)}</small></div>${btn("", "logout", "log-out", "plain")}</div></aside>
  <main><header>${btn("", "menu", "menu", "mobile plain")}<div class="crumb">${icon("panels-top-left")} Workspace ${icon("chevron-right", 14)} <b>${page}</b></div><div class="spacer"></div>${limited ? "" : btn("Search", "lookup", "search", "plain")}${limited ? "" : btn("", "alerts", "bell", "plain")}<span class="avatar">${limited ? "ST" : "AD"}</span></header>
- <article><div class="row title"><div><h1>${page}</h1><p>${page === "Dashboard" ? "Last " + period + " " + (period === 1 ? "day" : "days") + " · " + fmt(day(1 - period)) + (period === 1 ? "" : " – " + fmt(day())) : limited ? "Your orders · Staff access" : esc(data.name) + " · Main branch"}</p></div><div class="tools">${page === "Dashboard" ? `<div class="tabs periods" aria-label="Last days">${[1, 2, 3, 7, 30, 90].map((n) => btn(n + "D", "period:" + n, "", period === n ? "on" : "")).join("")}</div>` + btn("Counter sale", "newOrder:Sale", "shopping-cart") : ""}${page === "Counter sale" ? btn("Start sale", "newOrder:Sale", "plus", "primary") : page === "Quotations" ? btn("New quotation", "newOrder:Quotation", "plus", "primary") : btn("New order", "newOrder", "plus", "primary")}</div></div>
+ <article><div class="row title"><div><h1>${page}</h1><p>${page === "Dashboard" ? "Last " + period + " " + (period === 1 ? "day" : "days") + " · " + fmt(day(1 - period)) + (period === 1 ? "" : " – " + fmt(day())) : limited ? "Your orders · Staff access" : esc(data.name) + " · Main branch"}</p></div><div class="tools">${page === "Dashboard" ? `<div class="tabs periods" aria-label="Last days">${[1, 2, 3, 7, 30, 90].map((n) => btn(n + "D", "period:" + n, "", period === n ? "on" : "")).join("")}</div>` + btn("Counter sale", "newOrder:Sale", "shopping-cart") : ""}${page === "Counter sale" ? btn("Start sale", "newOrder:Sale", "plus", "primary") : page === "Quotations" ? btn("New quotation", "newOrder:Quotation", "plus", "primary") : (["Dashboard", "Orders", "Production"].includes(page) ? btn("Cutting and Modification Services", "cutting", "scissors") : "") + btn("New order", "newOrder", "plus", "primary")}</div></div>
  <div id="view">${pages[page][1]()}</div></article></main>`;
   icons();
 }
@@ -648,10 +650,70 @@ document.addEventListener("input", (e) => {
   }
 });
 import { labelsFor, labelKinds, addLabel, sheetCategories } from "./model.js";
+function catalogTree() {
+  const groups = new Map();
+  for (const key of [
+    ...labelsFor(data, "category"),
+    ...labelsFor(data, "operation"),
+  ])
+    groups.set(key, []);
+  for (const item of data.stock) {
+    const key = item.category || "Uncategorized";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  }
+  return (
+    '<details class="card catalogTree"><summary>Browse by category</summary>' +
+    Array.from(groups, ([group, items]) => {
+      const children = labelsFor(data, "subcategory", group);
+      const sections = [
+        ...children,
+        ...(items.some((s) => !s.subcategory) ? [""] : []),
+      ];
+      return (
+        "<details><summary>" +
+        esc(group) +
+        " <small>" +
+        items.length +
+        " items</small></summary>" +
+        sections
+          .map((child) => {
+            const subset = items.filter((s) => (s.subcategory || "") === child);
+            return (
+              "<div><b>" +
+              esc(child || "Direct items") +
+              "</b>" +
+              (subset
+                .map((s) =>
+                  btn(
+                    esc(s.name) +
+                      " · " +
+                      esc(s.unit) +
+                      (s.archived ? " · Archived" : ""),
+                    "item:" + s.id,
+                    "",
+                    "link",
+                  ),
+                )
+                .join("") || "<small>No items yet</small>") +
+              "</div>"
+            );
+          })
+          .join("") +
+        (!sections.length ? "<small>No items yet</small>" : "") +
+        "</details>"
+      );
+    }).join("") +
+    "</details>"
+  );
+}
 const inventory = () =>
+  catalogTree() +
   list(
     "Products & services",
     btn("Categories & types", "catalogSetup", "tags") +
+      btn("New sheet", "newSheet", "layers") +
+      btn("New product", "newProduct", "package") +
       btn("New service", "newService", "plus") +
       btn("Add item", "item", "plus", "primary"),
     ["Name / Category", "Type", "SKU", "Rate", "Cost", "Available", ""],
@@ -663,6 +725,7 @@ const inventory = () =>
           s.sku,
           s.category,
           s.productType,
+          s.subcategory,
           s.grade,
           s.thickness,
           s.colour,
@@ -675,7 +738,11 @@ const inventory = () =>
       .map((s) => [
         esc(s.name) +
           "<small>" +
-          esc([s.category, s.productType].filter(Boolean).join(" · ")) +
+          esc(
+            [s.category, s.subcategory, s.productType]
+              .filter(Boolean)
+              .join(" · "),
+          ) +
           "</small>",
         s.archived ? "Archived" : esc(s.type),
         esc(s.sku),
@@ -712,29 +779,47 @@ actions.catalogSetup = (kind = "category") => {
   edit(
     "Categories & types",
     options("kind", "Add to", Object.entries(labelKinds), kind) +
+      '<div id="parentField">' +
+      options("parent", "Parent category", [
+        ...new Set([
+          ...labelsFor(data, "category"),
+          ...labelsFor(data, "operation"),
+        ]),
+      ]) +
+      "</div>" +
       field("name", "Name") +
       '<p class="wide" id="currentLabels"></p>',
-    (d, v) => addLabel(d, v.kind, v.name),
+    (d, v) => addLabel(d, v.kind, v.name, v.parent),
     null,
     "Add to catalog",
   );
-  const select = $("dialog [name=kind]");
-  const update = () =>
-    ($("#currentLabels").textContent =
-      labelsFor(data, select.value).join(" · ") || "No saved entries yet.");
-  select.onchange = update;
+  const f = $("dialog form").elements;
+  function update() {
+    $("#parentField").hidden = f.kind.value !== "subcategory";
+    $("#currentLabels").textContent =
+      labelsFor(data, f.kind.value, f.parent.value).join(" · ") ||
+      "No saved entries yet.";
+  }
+  f.kind.onchange = f.parent.onchange = update;
   update();
 };
+actions.newProduct = () => actions.item(null, null, "Product");
+actions.newSheet = () => actions.item(null, null, "Material", true);
 actions.newService = () => actions.item(null, null, "Service");
-function classification(key, kind, value) {
-  const label = labelKinds[kind];
+function classification(
+  key,
+  kind,
+  value,
+  parent = "",
+  label = labelKinds[kind],
+) {
   return (
     options(
       key,
       label,
       [
         ["", "None"],
-        ...labelsFor(data, kind),
+        ...labelsFor(data, kind, parent),
         ["__create", "+ New " + label.toLowerCase()],
       ],
       value,
@@ -774,7 +859,7 @@ function record(k, id, title, fields, validate, after) {
   );
 }
 Object.assign(actions, {
-  item: (id, after, initialType) => {
+  item: (id, after, initialType, asSheet = false) => {
     const s = find("stock", id) || {},
       baseType = s.type || initialType || "Product";
     let code = +id || next(data.stock);
@@ -791,7 +876,11 @@ Object.assign(actions, {
       ? "Edit item"
       : initialType === "Service"
         ? "New service"
-        : "Add item";
+        : asSheet
+          ? "New sheet"
+          : initialType === "Product"
+            ? "New product"
+            : "Add item";
     show(
       title,
       `<form id="catalogForm">
@@ -825,14 +914,30 @@ Object.assign(actions, {
           ? "Full sheet rate"
           : "Selling rate / " + unit;
       f.rate.min = service ? "0.01" : "0";
+      const child = x.category
+        ? classification(
+            "subcategory",
+            "subcategory",
+            x.subcategory,
+            x.category,
+          )
+        : "";
       $("#specific").innerHTML = service
         ? classification("category", "operation", x.category) +
+          child +
           optional("machine", "Expected machine", x.machine) +
           '<div class="wide">' +
           optional("serviceDetails", "Service details", x.serviceDetails) +
           "</div>"
         : classification("category", "category", x.category) +
-          classification("productType", "productType", x.productType) +
+          child +
+          classification(
+            "productType",
+            "productType",
+            x.productType,
+            "",
+            sheet ? "Sheet type" : "Product type",
+          ) +
           num("qty", "Total received", x.qty) +
           num("min", "Low stock threshold", x.min) +
           (sheet
@@ -875,8 +980,10 @@ Object.assign(actions, {
       sync();
     };
     $("#specific").onchange = (e) => {
-      if (e.target.name === "category" && f.type.value !== "Service") {
+      if (e.target.name === "category") {
         remember();
+        drafts[lastType].subcategory = "";
+        drafts[lastType].newsubcategory = "";
         const category = e.target.value;
         if (category === "Hardware") f.unit.value = "piece";
         if (sheetCategories.includes(category)) f.unit.value = "sheet";
@@ -900,11 +1007,17 @@ Object.assign(actions, {
       save((d) => {
         check(v.name && v.sku, "Name and SKU are required.");
         const service = v.type === "Service";
-        for (const key of ["category", "productType"]) {
+        for (const key of ["category", "subcategory", "productType"]) {
           if (v[key] === "__create")
-            v[key] = addLabel(d, service ? "operation" : key, v["new" + key]);
+            v[key] = addLabel(
+              d,
+              service && key === "category" ? "operation" : key,
+              v["new" + key],
+              v.category,
+            );
           delete v["new" + key];
         }
+        if (!v.category) v.subcategory = "";
         delete v.duplicate;
         const updated = { ...s, ...v, id: id ? +id : next(d.stock) };
         for (const key of service
@@ -986,6 +1099,7 @@ const optional = (k, t, v = "") =>
 const lineInfo = (l) =>
   [
     l.category,
+    l.subcategory,
     l.linear ? l.count + " × " + l.length + " ft" : "",
     l.sheetWidth ? "Sheet " + l.sheetWidth + " × " + l.sheetLength + " ft" : "",
     l.thickness,
@@ -1002,15 +1116,17 @@ const lineInfo = (l) =>
     .map(esc)
     .join(" · ");
 const labelFor = (c) =>
-  c.kind === "Sale"
-    ? "Counter sale"
-    : c.kind === "Quotation"
-      ? c.revisionOf
-        ? "Revise quotation #" + c.revisionOf
-        : "New quotation"
-      : c.quoteId
-        ? "Approve quotation"
-        : "New order";
+  c.serviceJob
+    ? "Cutting and Modification Services"
+    : c.kind === "Sale"
+      ? "Counter sale"
+      : c.kind === "Quotation"
+        ? c.revisionOf
+          ? "Revise quotation #" + c.revisionOf
+          : "New quotation"
+        : c.quoteId
+          ? "Approve quotation"
+          : "New order";
 function chooseCustomer() {
   const c = cart;
   const selected = find("customers", c.customer);
@@ -1084,33 +1200,45 @@ function itemFilters() {
               ...valid.map((s) => s.category).filter(Boolean),
             ]),
           ];
+  const children = labelsFor(
+    data,
+    "subcategory",
+    cart.category || (m === "hardware" ? "Hardware" : ""),
+  );
   const types = [
     ...new Set(
       valid
         .filter((s) => !cart.category || s.category === cart.category)
+        .filter((s) => !cart.subcategory || s.subcategory === cart.subcategory)
         .map((s) => s.productType)
         .filter(Boolean),
     ),
   ];
   return (
     options("itemMode", "Show", modeNames, m) +
-    (m === "hardware" || !categories.length
-      ? ""
-      : options(
-          "itemCategory",
-          "Category",
-          [["", "All Categories"], ...categories],
-          cart.category,
-        )) +
-    (types.length && m !== "service"
-      ? options(
-          "itemProductType",
-          "Product type",
-          [["", "All types"], ...types],
-          cart.productType,
-        )
-      : "")
+    options(
+      "itemCategory",
+      m === "service" ? "Service type" : "Category",
+      m === "hardware" ? ["Hardware"] : [["", "All categories"], ...categories],
+      cart.category,
+    ) +
+    options(
+      "itemChild",
+      "Subcategory",
+      [["", "All subcategories"], ...children],
+      cart.subcategory,
+    ) +
+    options(
+      "itemProductType",
+      sheets ? "Sheet type" : "Product type",
+      [["", "All types"], ...(m === "service" ? [] : types)],
+      cart.productType,
+    )
   );
+}
+function updateFilters() {
+  for (const select of document.querySelectorAll("#itemFilters select"))
+    select.disabled = select.options.length === 1;
 }
 function productList(query = "") {
   const m = cart.mode || "all";
@@ -1136,6 +1264,7 @@ function productList(query = "") {
     };
     return (
       matches[m] &&
+      (!cart.subcategory || s.subcategory === cart.subcategory) &&
       (!cart.productType || s.productType === cart.productType) &&
       (!cart.category || (s.category || s.name) === cart.category) &&
       [
@@ -1144,6 +1273,7 @@ function productList(query = "") {
         s.category,
         s.thickness,
         s.productType,
+        s.subcategory,
         s.grade,
         s.finish,
         s.colour,
@@ -1190,7 +1320,7 @@ function lineEditor(l, j) {
   if (cart.quoteId)
     return `<p>${esc(l.name)} · ${l.qty} ${esc(l.unit)} · ${money(l.qty * l.rate)}</p>`;
   return `<section class="lineEditor" data-index="${j}"><div class="row"><strong>${esc(s.name)}</strong>${btn("Remove", "remove:" + j, "x", "plain")}</div>
- <small>${[s.category, s.type, s.productType, s.grade, s.finish, s.colour, s.serviceDetails, s.machine, s.thickness, s.unit, s.width && s.length ? s.width + " × " + s.length + " ft" : "", s.notes, s.type !== "Service" ? "Available " + (limited ? s.available : available(data, s)) : "", l.cut && !l.external ? "Stock use estimated by area" : ""].filter(Boolean).map(esc).join(" · ")}</small>
+ <small>${[s.category, s.subcategory, s.type, s.productType, s.grade, s.finish, s.colour, s.serviceDetails, s.machine, s.thickness, s.unit, s.width && s.length ? s.width + " × " + s.length + " ft" : "", s.notes, s.type !== "Service" ? "Available " + (limited ? s.available : available(data, s)) : "", l.cut && !l.external ? "Stock use estimated by area" : ""].filter(Boolean).map(esc).join(" · ")}</small>
  <div class="fields">
  ${
    s.unit === "sheet"
@@ -1275,7 +1405,7 @@ function checkout() {
     quote = c.kind === "Quotation";
   show(
     labelFor(c),
-    `<p class="intro">${quote ? "Send an estimate. Approval creates the order." : quick ? "Hand over items now. For later pickup, use New order." : "Schedule workshop work for later pickup."}</p>
+    `<p class="intro">${quote ? "Send an estimate. Approval creates the order." : quick ? "Hand over items now. For later pickup, use New order." : c.serviceJob ? "Start with a service. Add materials if needed, then schedule pickup." : "Choose products, sheets or services for later pickup."}</p>
  <form id="cart"><div class="picker">${chooseCustomer()}
  ${c.quoteId ? "" : `<div class="row"><b>Choose items</b>${limited ? "" : btn("New item", "quickItem", "plus", "link")}</div><div class="fields" id="itemFilters">${itemFilters()}</div><input type="search" id="productSearch" placeholder="Find a service or product" aria-label="Find a service or product"><div id="products">${productList()}</div>`}
  </div><div class="basket"><div class="row"><h2>${quick ? "Sale" : quote ? "Estimate" : "Job"} · ${c.lines.length} items</h2><b id="bill"></b></div>
@@ -1285,6 +1415,7 @@ function checkout() {
   );
   if (c.quoteId || c.revisionOf)
     returnTo = () => actions.quote(c.quoteId || c.revisionOf);
+  updateFilters();
   const f = $("#cart");
   f.oninput = (e) => {
     if (e.target.id === "buyerSearch") {
@@ -1317,8 +1448,11 @@ function checkout() {
         c.mode = e.target.value;
         c.category = "";
       } else if (e.target.name === "itemCategory") c.category = e.target.value;
+      if (e.target.name !== "itemProductType")
+        c.subcategory = e.target.name === "itemChild" ? e.target.value : "";
       c.productType = e.target.name === "itemProductType" ? e.target.value : "";
       $("#itemFilters").innerHTML = itemFilters();
+      updateFilters();
       $("#productSearch").value = "";
       $("#products").innerHTML = productList();
       icons();
@@ -1349,6 +1483,11 @@ function checkout() {
     syncCart();
     try {
       check(c.lines.length, "Choose a service or product first.");
+      check(
+        !c.serviceJob ||
+          c.lines.some((l) => find("stock", l.item)?.type === "Service"),
+        "Select a service for this job. Use New order for goods only.",
+      );
       check(
         !c.named || c.customer,
         "Choose a matching customer or use New customer.",
@@ -1465,10 +1604,13 @@ function review() {
   };
 }
 Object.assign(actions, {
-  newOrder: (kind = "Order") => {
+  cutting: () => actions.newOrder("Order", true),
+  newOrder: (kind = "Order", serviceJob = false) => {
     if (limited) data.customers = data.customers.filter((c) => c.id > 0);
     cart = {
       kind,
+      serviceJob,
+      mode: serviceJob ? "service" : "all",
       named: kind === "Order",
       customer: 0,
       lines: [],
@@ -1521,10 +1663,14 @@ Object.assign(actions, {
     checkout();
   },
   quickItem: () => {
-    actions.item(null, () => {
-      checkout();
-      actions.add(data.stock.at(-1).id);
-    });
+    actions.item(
+      null,
+      () => {
+        checkout();
+        actions.add(data.stock.at(-1).id);
+      },
+      cart.mode === "service" && cart.serviceJob ? "Service" : undefined,
+    );
     returnTo = checkout;
   },
   quick: () => {
