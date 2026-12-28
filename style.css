@@ -120,18 +120,6 @@ small {
 .login .brand {
   margin-bottom: 25px;
 }
-#toast:not(:empty) {
-  position: fixed;
-  bottom: 24px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 15px 22px;
-  background: #112f27;
-  color: white;
-  z-index: 100;
-  border-radius: 10px;
-  box-shadow: 0 4px 24px #0002;
-}
 aside {
   background: #0d2924;
   color: white;
@@ -747,38 +735,139 @@ header {
 .workspace {
   margin-bottom: 0;
 }
+#toast:empty {
+  display: none;
+}
 #toast:not(:empty) {
   position: fixed;
-  inset: auto 18px 18px auto;
+  z-index: 100;
+  inset: auto max(16px, env(safe-area-inset-right))
+    max(18px, env(safe-area-inset-bottom)) auto;
   margin: 0;
   display: flex;
-  gap: 12px;
-  align-items: center;
-  background: #192336;
-  color: white;
-  border: 0;
-  transform: none;
+  align-items: flex-start;
   text-align: left;
-  max-width: min(390px, 94vw);
-  line-height: 1.55;
-  padding: 13px 16px;
-  font-size: 14px;
-  box-shadow: 0 8px 30px #13203e25;
+  gap: 11px;
+  width: min(355px, calc(100vw - 28px));
+  box-sizing: border-box;
+  max-height: min(40dvh, 270px);
+  overflow: auto;
+  border: 1px solid #d6deeb;
+  background: #fff;
+  color: #172539;
+  padding: 15px 12px 15px 15px;
+  box-shadow:
+    0 8px 36px #13203e29,
+    0 1px 3px #13203e0c;
+  border-radius: 13px;
+  font-size: 13px;
+  line-height: 1.45;
+  --notice: #057750;
+  --notice-bg: #e2f8ee;
 }
-#toast button {
-  padding: 2px;
-  color: white;
-  background: none;
-  border: 0;
+#toast.issue:not(:empty) {
+  --notice: #b12e3d;
+  --notice-bg: #ffe9ed;
+}
+#toast.info:not(:empty) {
+  --notice: #254ee5;
+  --notice-bg: #eaf0ff;
+}
+#toast.pending:not(:empty) {
+  --notice: #955309;
+  --notice-bg: #fff0cf;
 }
 #toast > svg {
-  color: #78e6be;
+  flex: none;
+  box-sizing: content-box;
+  border-radius: 50%;
+  padding: 6px;
+  color: var(--notice);
+  background: var(--notice-bg);
 }
-#toast.issue > svg {
-  color: #ffa687;
+#toast div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#toast span,
+#toast strong {
+  display: block;
+}
+#toast strong {
+  font-size: 14px;
+  margin-bottom: 2px;
+  color: var(--notice);
 }
 #toast span {
-  flex: 1;
+  color: #445267;
+}
+#toast button {
+  border: 0;
+  padding: 8px;
+  background: none;
+  color: #516176;
+  flex: none;
+}
+#toast button:hover {
+  background: #f0f3fa;
+}
+#toast button:focus-visible {
+  outline: 2px solid var(--green);
+}
+dialog #toast:not(:empty) {
+  inset: 14px 14px auto auto;
+}
+@media (max-width: 600px) {
+  #toast:not(:empty),
+  dialog #toast:not(:empty) {
+    inset: auto 14px max(12px, env(safe-area-inset-bottom)) auto;
+    padding: 12px;
+    gap: 9px;
+  }
+  dialog #toast:not(:empty) {
+    inset: max(10px, env(safe-area-inset-top)) 14px auto auto;
+  }
+}
+@media print {
+  #toast:not(:empty) {
+    display: none;
+  }
+}
+:is(input, select, textarea)[aria-invalid="true"] {
+  border-color: #c33646;
+  box-shadow: 0 0 0 2px #ffe2e7;
+}
+dialog[aria-busy="true"],
+.login[aria-busy="true"] {
+  cursor: progress;
+}
+[aria-busy="true"] button.primary:disabled {
+  opacity: 0.75;
+  cursor: progress;
+}
+[aria-busy="true"] button.primary:disabled::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border: 2px solid #ffffff77;
+  border-top-color: white;
+  border-radius: 50%;
+  animation: saveSpinner 0.85s linear infinite;
+}
+@keyframes saveSpinner {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [aria-busy="true"] button.primary:disabled::after {
+    animation: none;
+    content: "…";
+    border: none;
+    width: auto;
+    height: auto;
+  }
 }
 dialog::backdrop {
   background: #0f1a335e;

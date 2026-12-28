@@ -66,7 +66,7 @@ Use **Backups → Daily history** to download or preview a restore. Verify daily
 
 ## Verification
 
-Run `npm test` for pricing, receipts, payroll, role restrictions, approval, workspace isolation and concurrency. Run `node browserCheck.mjs` for the browser walkthrough, `node reviewCheck.mjs` for form, payroll and sharing checks, and `node offlineCheck.mjs` for responsive filters, offline replay, conflict recovery, role boundaries and backup restore. This uses installed Edge on Windows by default. Set `BROWSER_PATH` to a compatible Chromium executable on other systems. Run `node operationsCheck.mjs` for presets, payroll, stock movements, ledger, access and daily recovery. The tests use in-memory databases. The browser test writes sample screenshots and PDFs to the ignored `tmp` directory.
+Run `npm test` for pricing, receipts, payroll, role restrictions, approval, workspace isolation and concurrency. Run `node browserCheck.mjs` for the browser walkthrough, `node reviewCheck.mjs` for form, payroll and sharing checks, and `node offlineCheck.mjs` for responsive filters, offline replay, conflict recovery, role boundaries and backup restore. This uses installed Edge on Windows by default. Set `BROWSER_PATH` to a compatible Chromium executable on other systems. Run `node operationsCheck.mjs` for presets, payroll, stock movements, ledger, access and daily recovery. Run `node catalogCheck.mjs` for item management, responsive browsing and recovery. Run `node feedbackCheck.mjs` for slow saves, error messages, retries and offline notifications. The tests use in-memory databases. The browser test writes sample screenshots and PDFs to the ignored `tmp` directory.
 
 ## Development boundaries
 

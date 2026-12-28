@@ -10,14 +10,27 @@ let database,
   lastTry = 0;
 let retry;
 const writes = ["save", "payroll", "ticket"];
-const exclusive = (fn) => navigator.locks.request("workshopFlow-journal", fn);
+const exclusive = async (fn) => {
+  if (!navigator.locks)
+    throw Error(
+      "Open WorkshopFlow on localhost in a browser with storage and tab locking enabled.",
+    );
+  return navigator.locks.request("workshopFlow-journal", fn);
+};
 async function openDb() {
   if (!database)
     database = new Promise((resolve, reject) => {
       const req = indexedDB.open("workshopFlowLocal", 1);
       req.onupgradeneeded = () => req.result.createObjectStore("workspaces");
       req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      req.onerror = () => {
+        database = null;
+        reject(
+          Error(
+            "Device storage is unavailable. Allow site storage and try again.",
+          ),
+        );
+      };
     });
   return database;
 }
@@ -123,9 +136,39 @@ export async function remote(path, body) {
         }
       : {}),
   });
-  const result = await response.json();
-  if (!response.ok)
-    throw Object.assign(Error(String(result)), { status: response.status });
+  const invalid = () =>
+    Object.assign(
+      Error(
+        response.status >= 500
+          ? "The workshop server is unavailable. Check your records before retrying."
+          : "Unexpected server response. Check the connection and your records before retrying.",
+      ),
+      { status: response.ok ? 502 : response.status },
+    );
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    throw invalid();
+  }
+  if (!response.ok) {
+    if (typeof result !== "string" || !result.trim()) throw invalid();
+    throw Object.assign(Error(result), { status: response.status });
+  }
+  if (
+    writes.includes(path) ||
+    ["login", "demo", "register", "restore", "access"].includes(path) ||
+    (path === "session" && result !== null)
+  ) {
+    if (
+      !result?.actor ||
+      !result.workspace ||
+      !Number.isSafeInteger(result.rev) ||
+      !Array.isArray(result.data?.orders) ||
+      !Array.isArray(result.data?.stock)
+    )
+      throw invalid();
+  }
   return result;
 }
 async function commit(record) {
@@ -179,7 +222,7 @@ export async function request(path, body, actor, rev) {
       try {
         return await connect(await remote("session"));
       } catch (error) {
-        if (error.status) throw error;
+        if (error.status && error.status < 500) throw error;
         const cached = await store(localStorage.getItem(activeKey));
         if (!cached || cached.session.expires <= Date.now())
           throw Error("Sign in while connected to enable offline use.");
@@ -204,10 +247,10 @@ export async function request(path, body, actor, rev) {
     const workspace = current.session.workspace;
     if (!writes.includes(path)) {
       if (count()) throw Error("Sync changes before this action.");
-      return connect(await remote(path, { ...body, actor, workspace }));
+      return connect(await remote(path, { rev, ...body, actor, workspace }));
     }
     if (status === "Conflict")
-      throw Error("Review the sync conflict before saving.");
+      throw Error(issue || "Review the sync conflict before saving.");
     const workDay = day();
     let input = JSON.parse(
       JSON.stringify({ ...body, workspace, actor, workDay }),
@@ -221,8 +264,25 @@ export async function request(path, body, actor, rev) {
       try {
         sent = true;
         const response = await remote(path, input);
+        if (key(response) !== key(current.session) || response.rev !== rev + 1)
+          throw Object.assign(
+            Error(
+              "Records changed. Review your workshop before submitting again.",
+            ),
+            { status: 409 },
+          );
         retry = null;
-        await commit({ session: response, queue: [] });
+        try {
+          await commit({ session: response, queue: [] });
+        } catch {
+          setState(
+            "Conflict",
+            "The server saved this change but the device copy failed.",
+          );
+          throw Error(
+            "Saved on the server. Do not submit again. Check device storage and reload to refresh this copy.",
+          );
+        }
         setState("Synced");
         return response;
       } catch (error) {
@@ -292,10 +352,11 @@ export function flush(manual = false) {
       return current.session;
     } catch (error) {
       const network =
-        !error.status &&
-        (error.name === "TypeError" ||
-          error.name === "TimeoutError" ||
-          !navigator.onLine);
+        error.status >= 500 ||
+        (!error.status &&
+          (error.name === "TypeError" ||
+            error.name === "TimeoutError" ||
+            !navigator.onLine));
       setState(
         network ? "Offline" : "Conflict",
         network ? "Waiting for the local server." : error.message,
@@ -343,8 +404,16 @@ export function monitor(onResult) {
       location.reload();
   });
   const check = async (manual) => {
-    const session = await flush(manual);
-    if (session) onResult(session);
+    if (!current) return;
+    try {
+      const session = await flush(manual);
+      if (session) onResult(session);
+    } catch (error) {
+      setState(
+        "Conflict",
+        error.message || "Sync paused. Check your connection and retry.",
+      );
+    }
   };
   window.addEventListener("online", () => check(true));
   window.addEventListener("offline", () => {

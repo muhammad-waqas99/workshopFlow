@@ -15,7 +15,7 @@ const logo =
   '<div class="brand">' +
   icon("layers-3", 29) +
   "<span>Workshop<b>Flow</b></span></div>";
-const icons = () => lucide.createIcons();
+const icons = () => window.lucide?.createIcons();
 let data,
   rev,
   email,
@@ -50,47 +50,149 @@ function animate(el, props) {
       clearProps: "transform,opacity,visibility",
     });
 }
-function dismissToast() {
+const toastNode = $("#toast");
+let toastTime = 0,
+  toastStart = 0;
+function pauseToast() {
+  if (!timer) return;
   clearTimeout(timer);
-  const node = $("#toast");
-  node.hidePopover?.();
-  node.replaceChildren();
+  timer = null;
+  toastTime = Math.max(0, toastTime - (performance.now() - toastStart));
 }
-function toast(message, error = false) {
-  const node = $("#toast");
-  node.hidePopover?.();
-  node.className = error ? "issue" : "success";
-  node.innerHTML =
-    icon(error ? "circle-alert" : "circle-check", 21) +
-    "<span>" +
+function resumeToast() {
+  if (
+    !toastNode.childElementCount ||
+    timer ||
+    document.hidden ||
+    toastNode.matches(":hover,:focus-within")
+  )
+    return;
+  toastStart = performance.now();
+  timer = setTimeout(dismissToast, Math.max(900, toastTime));
+}
+function dismissToast() {
+  pauseToast();
+  toastNode.hidePopover?.();
+  toastNode.replaceChildren();
+  toastNode.className = "";
+  if (toastNode.parentNode !== document.body) document.body.append(toastNode);
+}
+toastNode.addEventListener("pointerenter", pauseToast);
+toastNode.addEventListener("pointerleave", resumeToast);
+toastNode.addEventListener("focusin", pauseToast);
+toastNode.addEventListener("focusout", () => queueMicrotask(resumeToast));
+document.addEventListener("visibilitychange", () =>
+  document.hidden ? pauseToast() : resumeToast(),
+);
+modal.addEventListener("close", () => {
+  if (!modal.open && modal.contains(toastNode)) dismissToast();
+});
+function toast(message, error = false, title = "") {
+  const kind = error === true ? "issue" : error || "success";
+  const [symbol, heading] = {
+    issue: ["circle-alert", "Check this step"],
+    success: ["circle-check", "Saved"],
+    pending: ["cloud-off", "Saved on this device"],
+    info: ["info", "Workshop update"],
+  }[kind];
+  dismissToast();
+  // A modal makes its siblings inert, including the dismiss button on a toast.
+  if (modal.open) modal.append(toastNode);
+  toastNode.className = kind;
+  toastNode.setAttribute(
+    "role",
+    kind === "issue" && !modal.open ? "alert" : "status",
+  );
+  toastNode.setAttribute("aria-atomic", "true");
+  toastNode.innerHTML =
+    icon(symbol, 21) +
+    "<div><strong>" +
+    esc(title || heading) +
+    "</strong><span>" +
     esc(message) +
-    '</span><button type="button" aria-label="Dismiss">' +
+    '</span></div><button type="button" aria-label="Dismiss notification">' +
     icon("x", 16) +
     "</button>";
-  node.querySelector("button").onclick = dismissToast;
+  toastNode.querySelector("button").onclick = dismissToast;
   icons();
-  node.showPopover?.();
-  animate(node, { y: 8, opacity: 0.3 });
-  clearTimeout(timer);
-  timer = setTimeout(dismissToast, error ? 6500 : 3400);
+  toastNode.showPopover?.();
+  animate(toastNode, { y: 6, opacity: 0.3 });
+  toastTime = kind === "issue" ? 10000 : kind === "pending" ? 6500 : 4200;
+  resumeToast();
+}
+
+function errorMessage(error) {
+  const message = typeof error === "string" ? error : error?.message;
+  if (error?.name === "TimeoutError" || error?.name === "AbortError")
+    return "The request timed out. Check your connection and review the records before retrying.";
+  if (error?.name === "QuotaExceededError" || error?.name === "SecurityError")
+    return "Device storage is blocked or full. Allow site storage and check available disk space.";
+  if (message === "Failed to fetch" || message === "Load failed")
+    return "Connection lost. Reconnect and retry the same form.";
+  if (error instanceof TypeError || error instanceof SyntaxError || !message)
+    return "This action could not finish. Check the current records before trying again.";
+  return message;
+}
+function lockForm(scope) {
+  if (!scope) return () => {};
+  const fields = Array.from(
+    scope.querySelectorAll(
+      "button:enabled, input:enabled, select:enabled, textarea:enabled",
+    ),
+  );
+  const focused = document.activeElement;
+  scope.setAttribute("aria-busy", "true");
+  for (const control of fields) control.disabled = true;
+  return () => {
+    scope.removeAttribute("aria-busy");
+    for (const control of fields) control.disabled = false;
+    if (
+      focused?.isConnected &&
+      scope.contains(focused) &&
+      (!modal.contains(focused) || modal.open)
+    )
+      focused.focus({ preventScroll: true });
+  };
 }
 async function post(path, body, after, msg) {
   if (busy) return;
   busy = true;
+  let unlock = () => {},
+    committed = false;
   try {
-    await api(path, body);
+    dismissToast();
+    const payload = typeof body === "function" ? body() : body;
+    unlock = lockForm(modal.open ? modal : null);
+    await api(path, payload);
+    committed = true;
     modal.close();
     render();
     after?.();
-    toast(syncInfo().pending ? "Saved on this device · sync pending" : msg);
+    if (syncInfo().pending)
+      toast(
+        "Waiting for sync. Keep this device connected when the server is back.",
+        "pending",
+      );
+    else toast(msg);
   } catch (e) {
-    fail(e.message);
+    if (committed) {
+      console.error(e);
+      fail(
+        "Already saved. Reload to see the updated records. Do not submit again.",
+      );
+    } else fail(e);
   } finally {
+    unlock();
     busy = false;
   }
 }
-document.addEventListener("input", () => {
+document.addEventListener("input", (event) => {
   if ($("#reviewShare")) return;
+  if (event.target.dataset.invalidField) {
+    event.target.removeAttribute("aria-invalid");
+    event.target.removeAttribute("aria-errormessage");
+    delete event.target.dataset.invalidField;
+  }
   const e = $("#error");
   if (e?.textContent && !$(".review [aria-invalid=true]")) e.textContent = "";
   if ($("#toast").classList.contains("issue")) dismissToast();
@@ -98,9 +200,13 @@ document.addEventListener("input", () => {
 document.addEventListener(
   "invalid",
   (e) => {
-    if (e.target.matches("input,select")) {
+    if (e.target.matches("input,select,textarea")) {
       e.preventDefault();
       if (e.target.form?.querySelector(":invalid") === e.target) {
+        const control = e.target;
+        control.dataset.invalidField = "true";
+        control.setAttribute("aria-invalid", "true");
+        if (modal.open) control.setAttribute("aria-errormessage", "error");
         if (e.target.form.classList.contains("review")) {
           e.target.focus({ preventScroll: true });
           $("#error").textContent =
@@ -111,9 +217,14 @@ document.addEventListener(
         }
         e.target.focus();
         fail(
-          (e.target.labels?.[0]?.firstChild?.textContent || "Field") +
-            " — " +
-            e.target.validationMessage,
+          control.type === "checkbox"
+            ? "Confirm this step before continuing."
+            : (control.labels?.[0]?.firstChild?.textContent?.trim() ||
+                "Field") +
+                " — " +
+                (control.validity.valueMissing
+                  ? "Please fill this in."
+                  : control.validationMessage),
         );
       }
     }
@@ -147,10 +258,28 @@ if ("serviceWorker" in navigator)
   navigator.serviceWorker
     .register("/worker.js")
     .catch(() => toast("Offline reload unavailable in this browser.", true));
+let waitedForSync = false,
+  previousStatus = "";
 function updateStatus() {
   const node = $("#syncStatus");
   if (!node) return;
   const info = syncInfo();
+  if (info.pending) waitedForSync = true;
+  if (previousStatus !== info.status && !busy) {
+    if (info.status === "Conflict")
+      toast(
+        info.issue || "Open Sync to review both copies.",
+        true,
+        "Sync paused",
+      );
+    else if (info.status === "Offline" && previousStatus === "Synced")
+      toast(
+        "Changes will stay on this device until it reconnects.",
+        "info",
+        "Working offline",
+      );
+  }
+  previousStatus = info.status;
   node.dataset.state = info.status;
   node.textContent = info.status + (info.pending ? " · " + info.pending : "");
   node.title = info.issue || "Connection and pending changes";
@@ -161,11 +290,19 @@ window.addEventListener("syncStatus", updateStatus);
 monitor((session) => {
   if (!data || session.actor !== actor || busy) return;
   if (modal.open && session.rev !== rev) {
-    toast("New records available. Reload when finished.");
+    toast("New records available. Reload when finished.", "info");
     return;
   }
   adopt(session);
   if (!modal.open) render();
+  if (waitedForSync && !syncInfo().pending) {
+    waitedForSync = false;
+    toast(
+      "Your device changes are now on the workshop server.",
+      false,
+      "Sync complete",
+    );
+  }
 });
 function auth(register = false) {
   dismissToast();
@@ -175,6 +312,9 @@ function auth(register = false) {
   icons();
   $("#toggle").onclick = () => auth(!register);
   async function enter(path, body) {
+    if (busy) return;
+    busy = true;
+    const unlock = lockForm($(".login"));
     try {
       await api(path, body);
       search = "";
@@ -190,7 +330,10 @@ function auth(register = false) {
       page = "Dashboard";
       render();
     } catch (e) {
-      fail(e.message);
+      fail(e);
+    } finally {
+      unlock();
+      busy = false;
     }
   }
   $("form").onsubmit = (e) => {
@@ -203,6 +346,8 @@ function auth(register = false) {
   $("#sample").onclick = () => enter("demo", {});
 }
 async function logout() {
+  if (busy) return;
+  busy = true;
   try {
     await api("logout", {});
     cart = null;
@@ -210,14 +355,16 @@ async function logout() {
     document.body.classList.remove("open");
     auth();
   } catch (e) {
-    fail(e.message);
+    fail(e);
+  } finally {
+    busy = false;
   }
 }
 api("session")
   .then(() => (data ? render() : auth()))
   .catch((e) => {
     auth();
-    fail(e.message);
+    fail(e);
   });
 import { sum, round, active, paid, due } from "./model.js";
 let period = 7,
@@ -225,7 +372,7 @@ let period = 7,
   quoteTab = "Pending",
   busy = false;
 const money = (n) =>
-  "Rs " + n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  "Rs " + (n ?? 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
 const fmt = (date) =>
   date
     ? new Date(date + "T12:00").toLocaleDateString("en-GB", {
@@ -302,7 +449,12 @@ document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-action]");
   if (!el || busy) return;
   const [key, ...args] = el.dataset.action.split(":");
-  actions[key]?.(...args);
+  try {
+    const action = actions[key]?.(...args);
+    if (action?.catch) action.catch(fail);
+  } catch (error) {
+    fail(error);
+  }
 });
 function render() {
   dismissToast();
@@ -616,6 +768,10 @@ window.addEventListener("afterprint", () =>
   document.getElementById("printDocument")?.remove(),
 );
 modal.oncancel = (e) => {
+  if (busy) {
+    e.preventDefault();
+    return;
+  }
   dismissToast();
   if (returnTo) {
     e.preventDefault();
@@ -637,32 +793,31 @@ function show(title, content) {
   icons();
   modal.scrollTop = 0;
 }
-function fail(message) {
-  if (message === "Failed to fetch")
-    message = "Connection lost. Retry the same form to check your save.";
+function fail(error) {
+  const message = errorMessage(error);
   if (modal.open && $("#error")) $("#error").textContent = message;
-  if (!modal.open || !$(".review")) toast(message, true);
+  const title =
+    error?.status === 409
+      ? "Review changes"
+      : error?.status === 401
+        ? "Sign-in required"
+        : error?.status >= 500
+          ? "Check the server"
+          : undefined;
+  if (!modal.open || !$(".review") || error?.status)
+    toast(message, true, title);
 }
-async function save(fn, after) {
-  if (busy) return;
-  busy = true;
-  try {
-    const copy = structuredClone(data);
-    fn(copy);
-    await api("save", { data: copy, rev });
-    modal.close();
-    render();
-    after?.();
-    toast(
-      syncInfo().pending
-        ? "Saved on this device · sync pending"
-        : "Changes saved",
-    );
-  } catch (e) {
-    fail(e.message);
-  } finally {
-    busy = false;
-  }
+function save(fn, after, message) {
+  return post(
+    "save",
+    () => {
+      const copy = structuredClone(data);
+      fn(copy);
+      return { data: copy, rev };
+    },
+    after,
+    message || "Changes saved.",
+  );
 }
 function check(condition, msg) {
   if (!condition) throw Error(msg);
@@ -709,7 +864,25 @@ function edit(title, fields, fn, after, label = "Save") {
   $("dialog form").onsubmit = (e) => {
     e.preventDefault();
     const v = values(e.target);
-    save((d) => fn(d, v), after);
+    const messages = {
+      "Delete item": "Item moved to Catalog → Deleted items.",
+      "Record payment": "Payment recorded. The outstanding balance is updated.",
+      Restore: "Item restored.",
+      Archive: "Item archived. Existing invoices are unchanged.",
+      "Receive stock": "Stock received. Inventory and costs are updated.",
+      "Void expense": "Expense voided. Its history is preserved.",
+    };
+    const byForm = {
+      "New customer":
+        "Customer added. You can select this account in checkout.",
+      "Edit customer": "Customer details updated.",
+      "Record expense": "Expense recorded in the ledger and reports.",
+      "Edit expense": "Expense updated. Its previous details are retained.",
+      "Add employee": "Employee added to Team.",
+      "Edit employee": "Employee details updated.",
+      "Add supplier": "Supplier added for stock receipts.",
+    };
+    save((d) => fn(d, v), after, messages[label] || byForm[title]);
   };
 }
 const match = (...values) =>
@@ -1241,7 +1414,7 @@ function classification(
 }
 const balance = (c) =>
   round(
-    c.opening +
+    (c.opening || 0) +
       sum(
         active(data).filter((o) => o.customer === c.id),
         due,
@@ -1545,6 +1718,7 @@ Object.assign(actions, {
         e.submitter?.name === "morePresets"
           ? () => actions.preset(data.stock.at(-1).id)
           : after,
+        v.name + (id ? " updated in Catalog." : " added to Catalog."),
       );
     };
   },
@@ -2280,7 +2454,7 @@ function checkout() {
         );
       review();
     } catch (e) {
-      fail(e.message);
+      fail(e);
     }
   };
   syncCart();
@@ -2609,9 +2783,11 @@ function paymentForm(title, limit, fn, after) {
       options("method", "Method", methods) +
       '<label class="check wide"><input type="checkbox" required name="confirm">I confirm this payment was received</label>',
     (d, v) => {
+      check(v.confirm, "Confirm the payment was received.");
+      check(v.date <= day(), "The payment date cannot be in the future.");
       check(
-        v.confirm && v.amount > 0 && v.amount <= limit && v.date <= day(),
-        "Check the payment, balance and date.",
+        v.amount > 0 && v.amount <= limit,
+        "Enter a payment above zero and up to " + money(limit) + ".",
       );
       fn(d, {
         receipt: "RC-" + rev,
@@ -3136,6 +3312,7 @@ actions.receive = (initial) => {
       num("cost", "Unit purchase cost") +
       '<div id="newRates" class="fields wide"></div>',
     (d, v) => {
+      check(v.date <= day(), "Choose today or an earlier receipt date.");
       const s = d.stock.find((s) => s.id === +v.item);
       check(
         s &&
@@ -3600,8 +3777,8 @@ actions.expense = (id) => {
       num("amount", "Amount", x.amount),
     (d, v) => {
       check(
-        v.amount > 0 && v.name && !x.voidReason,
-        "Enter a category and a positive amount.",
+        v.amount > 0 && v.name && !x.voidReason && v.date <= day(),
+        "Enter a category, positive amount and date up to today.",
       );
       if (id) {
         const old = d.expenses.find((r) => r.id === +id);
@@ -3775,11 +3952,15 @@ pages.Reports = [
 document.addEventListener("change", (e) => {
   if (page !== "Reports" || !e.target.closest("#view")) return;
   if (
-    $("[name=from]")?.value > $("[name=to]").value &&
-    $("[name=reportType]").value !== "Outstanding"
+    !$("[name=to]").value ||
+    ($("[name=from]") && !$("[name=from]").value) ||
+    ($("[name=from]")?.value > $("[name=to]").value &&
+      $("[name=reportType]").value !== "Outstanding")
   ) {
     render();
-    fail("Start date must be on or before the end date.");
+    fail(
+      "Choose valid dates. The start date must be on or before the end date.",
+    );
     return;
   }
   reportType = $("[name=reportType]").value;
@@ -3788,14 +3969,17 @@ document.addEventListener("change", (e) => {
   render();
 });
 actions.download = () => {
-  const csv = Array.from($("#view table").rows)
+  const source = $("#view table");
+  if (!source || !source.querySelector("tbody tr td:not(.blank)"))
+    return fail("No rows to download. Try another date range or filter.");
+  const csv = Array.from(source.rows)
     .filter((r) => !r.querySelector(".blank"))
     .map((r) =>
       Array.from(r.cells)
         .map(
           (c) =>
             '"' +
-            c.textContent.replace(/^([=+@-])/, "'$1").replaceAll('"', '""') +
+            c.textContent.replace(/^(\s*[=+@-])/, "'$1").replaceAll('"', '""') +
             '"',
         )
         .join(","),
@@ -3809,6 +3993,7 @@ actions.download = () => {
     (page === "Ledger" ? "Ledger-" + ledgerMode : reportType) + ".csv";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 500);
+  toast(a.download, false, "CSV download started");
 };
 import { recipientNumber, chatLink } from "./sharing.js";
 function shareReview(
@@ -3900,7 +4085,7 @@ actions.copyMessage = async () => {
   if (!box || limited) return;
   try {
     await navigator.clipboard.writeText(box.value);
-    toast("Text copied. Review the recipient before sharing.");
+    toast("Review the recipient before sharing.", false, "Text copied");
   } catch {
     box.select();
     fail("Copy the selected message manually.");
@@ -4058,7 +4243,7 @@ actions.downloadArchive = async (date) => {
   try {
     downloadJson(await readArchive(date), "conflict-" + date);
   } catch (e) {
-    fail(e.message);
+    fail(e);
   }
 };
 actions.retrySync = async () => {
@@ -4071,8 +4256,21 @@ actions.retrySync = async () => {
       render();
     }
     if (modal.open) actions.syncPanel();
+    if (session && waitedForSync && !syncInfo().pending) {
+      waitedForSync = false;
+      toast(
+        "Device changes are now on the workshop server.",
+        false,
+        "Sync complete",
+      );
+    }
+    if (!session)
+      fail(
+        syncInfo().issue ||
+          "Sync has not completed. Review the connection and retry.",
+      );
   } catch (e) {
-    fail(e.message);
+    fail(e);
   } finally {
     busy = false;
   }
@@ -4187,13 +4385,13 @@ actions.compareSync = async () => {
         render();
         toast("Server records loaded. Review the downloaded changes.");
       } catch (e) {
-        fail(e.message);
+        fail(e);
       } finally {
         busy = false;
       }
     };
   } catch (e) {
-    fail(e.message);
+    fail(e);
   }
 };
 pages.Backups = [
@@ -4238,7 +4436,7 @@ actions.exportPeriod = () => {
       start + "-to-" + end,
     );
   } catch (e) {
-    fail(e.message);
+    fail(e);
   }
 };
 async function backupRequest(action, body = {}) {
@@ -4341,7 +4539,7 @@ actions.createBackup = async () => {
     await actions.backupList();
     toast("Full backup saved");
   } catch (e) {
-    fail(e.message);
+    fail(e);
   } finally {
     busy = false;
   }
@@ -4351,7 +4549,7 @@ actions.readBackup = async (id) => {
     const file = await backupRequest("read", backupSource(id));
     downloadJson(file, "full-v" + file.rev);
   } catch (e) {
-    fail(e.message);
+    fail(e);
   }
 };
 actions.uploadBackup = () => {
@@ -4411,7 +4609,7 @@ actions.previewBackup = async (id, file) => {
         );
     };
   } catch (e) {
-    fail(e.message);
+    fail(e);
   }
 };
 import { durationText } from "./model.js";
